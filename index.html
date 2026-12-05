@@ -202,13 +202,16 @@ th.name, td.name { position: sticky; left: 0; z-index: 1; text-align: left; min-
 thead th.name, tfoot td.name { background: var(--head); }
 /* Feste Kopfzeile (per Skript mitgeschoben), Namen über den Noten, spaltenweise wischen */
 thead th { position: relative; z-index: 2; }
-thead th.name { z-index: 3; }
+thead th.name { position: relative; z-index: 3; }
 .scroll.nav { touch-action: pan-y; }
 .scroll.headfloat thead th { box-shadow: 0 3px 6px -3px rgba(0, 0, 0, .18); }
 .scroll.xwide tbody td:not(.name), .scroll.xwide tfoot td:not(.name) { position: relative; padding-top: 21px; }
 .cn { display: none; }
-.scroll.nameup .cn { display: block; position: absolute; top: 4px; left: 4px; right: 4px; font-size: 12px; line-height: 15px; font-weight: 500; color: #5f594e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+.scroll.nameup td.lead > .cn { display: block; position: absolute; z-index: 1; top: 4px; left: 8px; max-width: 230px; font-size: 12.5px; line-height: 15px; font-weight: 600; color: #3c3a35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; pointer-events: none; }
 .scroll.nameup th.name, .scroll.nameup td.name { position: relative; }
+.scroll.xwide td.fc { background-image: linear-gradient(rgba(14, 60, 53, .055), rgba(14, 60, 53, .055)); }
+.scroll.xwide thead th.fc { box-shadow: inset 0 -3px 0 rgba(14, 60, 53, .45); }
+.scroll.xwide.headfloat thead th.fc { box-shadow: inset 0 -3px 0 rgba(14, 60, 53, .45), 0 3px 6px -3px rgba(0, 0, 0, .18); }
 th .colbtn { border: none; background: transparent; padding: 3px 6px; font-weight: 600; display: block; width: 100%; border-radius: 8px; }
 th .colbtn:hover { background: var(--soft); }
 th .colbtn small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
@@ -2353,10 +2356,11 @@ async function importStudents(cls) {
   setStatus(n + ' Schüler importiert');
 }
 
-/* ---------- Tabelle: feste Kopfzeile, Namen über den Noten, spaltenweise wischen ----------
-   Kopfzeile: wird beim Herunterscrollen der Seite mitgeschoben (die Seite selbst scrollt weiter normal).
-   Seitwärts: Sobald die Tabelle nach rechts geschoben ist, wandert die Namensspalte mit hinaus und
-   der Name steht klein über jeder Zelle. Mit dem Finger (oder Stift) springt ein Wisch genau eine Spalte weiter. */
+/* ---------- Tabelle: feste Kopfzeile, Namen wandern mit, spaltenweise wischen ----------
+   Kopfzeile: wird beim Herunterscrollen der Seite mitgeschoben (über „top“, nicht „transform“, damit sie scharf bleibt).
+   Seitwärts: Ist die Tabelle nach rechts geschoben, wandert die Namensspalte hinaus; der Name steht dann klein
+   über der Note der ersten sichtbaren Spalte. Die Spalte rechts daneben (Fokus) ist leicht markiert.
+   Ein Wisch mit Finger oder Stift springt genau eine Spalte weiter. */
 const tableX = {};   // Seitwärts-Stellung je Reiter, bleibt beim Neuzeichnen erhalten
 let safeTop = null;
 function stickHeads() {
@@ -2369,23 +2373,24 @@ function stickHeads() {
     const t = sc.firstElementChild, head = t && t.tHead;
     if (!head) return;
     const foot = t.tFoot ? t.tFoot.offsetHeight : 0;
-    const d = Math.round(Math.max(0, Math.min(safeTop - sc.getBoundingClientRect().top, sc.clientHeight - head.offsetHeight - foot)));
-    const v = d > 0 ? 'translateY(' + d + 'px)' : '';
-    if (sc._hd === v) return;
-    sc._hd = v; sc.classList.toggle('headfloat', d > 0);
-    for (const th of head.querySelectorAll('th')) th.style.transform = v;
+    const top = sc.getBoundingClientRect().top;
+    const d = Math.round(Math.max(0, Math.min(safeTop - top, sc.clientHeight - head.offsetHeight - foot)));
+    if (sc._hdN === d) return;
+    sc._hdN = d; sc.classList.toggle('headfloat', d > 0);
+    for (const th of head.querySelectorAll('th')) th.style.top = d ? d + 'px' : '';
   });
 }
 let stickRaf = 0;
 document.addEventListener('scroll', () => { if (!stickRaf) stickRaf = requestAnimationFrame(() => { stickRaf = 0; stickHeads(); }); }, { passive: true, capture: true });
 addEventListener('resize', () => {
-  document.querySelectorAll('.scroll.nav').forEach(sc => sc.classList.toggle('xwide', sc.scrollWidth > sc.clientWidth + 2));
+  document.querySelectorAll('.scroll.nav').forEach(sc => { sc.classList.toggle('xwide', sc.scrollWidth > sc.clientWidth + 2); if (sc._mark) sc._mark(); });
   stickHeads();
 });
 function tableNav(sc, key) {
   const t = sc.firstElementChild;
   sc.classList.add('nav');
-  // Name klein in jede Zelle (sichtbar nur, wenn die Namensspalte hinausgeschoben ist)
+  const rows = [...t.rows];   // Kopf, Schüler, Fuß
+  // Name klein in jede Zelle; sichtbar nur in der ersten sichtbaren Spalte, wenn die Namensspalte hinausgeschoben ist
   for (const tr of [...t.tBodies[0].rows, ...(t.tFoot ? t.tFoot.rows : [])]) {
     const c0 = tr.cells[0];
     if (!c0 || !c0.classList.contains('name')) continue;
@@ -2393,47 +2398,82 @@ function tableNav(sc, key) {
     const nm = ((b ? b.firstChild.textContent : c0.textContent) || '').trim();
     for (const td of [...tr.cells].slice(1)) td.prepend(h('span', { class: 'cn', 'aria-hidden': 'true' }, nm));
   }
-  const mark = () => { sc.classList.toggle('nameup', sc.scrollLeft > 2); tableX[key] = sc.scrollLeft; };
+  const heads = () => [...t.tHead.rows[0].cells];
+  const lefts = () => { const x0 = t.getBoundingClientRect().left; return heads().map(th => th.getBoundingClientRect().left - x0); };
+  let lead = -1, focus = -1;
+  const setCol = (cls, i, old) => {
+    if (i === old) return;
+    for (const tr of rows) { if (tr.cells[old]) tr.cells[old].classList.remove(cls); if (tr.cells[i]) tr.cells[i].classList.add(cls); }
+  };
+  const mark = () => {
+    const up = sc.scrollLeft > 2, xw = sc.classList.contains('xwide');
+    sc.classList.toggle('nameup', up); tableX[key] = sc.scrollLeft;
+    const n = heads().length;
+    let l = -1, f = -1;
+    if (xw && n > 1) {
+      if (up) { const ls = lefts(); l = 1; while (l + 1 < n && ls[l + 1] <= sc.scrollLeft + 12) l++; f = Math.min(l + 1, n - 1); }
+      else f = 1;
+    }
+    setCol('lead', l, lead); lead = l;
+    setCol('fc', f, focus); focus = f;
+  };
+  sc._mark = mark;
   sc.addEventListener('scroll', mark, { passive: true });
   // Rastpunkte: ganz links (mit Namensspalte), danach jede Spalte bündig am linken Rand
   const snaps = () => {
-    const ths = [...t.tHead.rows[0].cells], x0 = t.getBoundingClientRect().left, max = sc.scrollWidth - sc.clientWidth;
-    const ps = [0];
-    for (const th of ths.slice(2)) { const p = Math.min(Math.round(th.getBoundingClientRect().left - x0), max); if (p > ps[ps.length - 1] + 4) ps.push(p); }
+    const ls = lefts(), max = sc.scrollWidth - sc.clientWidth, ps = [0];
+    for (const p0 of ls.slice(2)) { const p = Math.min(Math.round(p0), max); if (p > ps[ps.length - 1] + 4) ps.push(p); }
     return ps;
   };
   const nearest = (ps, x) => ps.reduce((bi, p, i) => Math.abs(p - x) < Math.abs(ps[bi] - x) ? i : bi, 0);
+  // Gleiten zur nächsten Spalte (eigene Animation; mit Sicherung, falls der Browser keine Bilder zeichnet)
+  const stopGlide = () => { cancelAnimationFrame(sc._gl); clearTimeout(sc._glT); };
+  const glide = to => {
+    stopGlide();
+    const from = sc.scrollLeft, t0 = performance.now(), dur = 240;
+    const step = now => { const k = Math.min(1, (now - t0) / dur); sc.scrollLeft = from + (to - from) * (1 - Math.pow(1 - k, 3)); if (k < 1) sc._gl = requestAnimationFrame(step); };
+    sc._gl = requestAnimationFrame(step);
+    sc._glT = setTimeout(() => { cancelAnimationFrame(sc._gl); sc.scrollLeft = to; mark(); }, dur + 200);
+  };
+  // Wischen: Finger über Touch-Ereignisse (zuverlässig auf iPhone/iPad), Stift am PC über Pointer-Ereignisse
   let g = null;
-  sc.addEventListener('pointerdown', e => {
-    if (e.pointerType === 'mouse' || !e.isPrimary) { g = null; return; }
-    g = { id: e.pointerId, x: e.clientX, y: e.clientY, l: sc.scrollLeft, dir: '' };
-  });
-  sc.addEventListener('pointermove', e => {
-    if (!g || e.pointerId !== g.id) return;
-    const dx = e.clientX - g.x, dy = e.clientY - g.y;
-    if (!g.dir) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; g.dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; }
-    if (g.dir === 'x') sc.scrollLeft = g.l - dx;
-  });
-  const end = e => {
-    if (!g || e.pointerId !== g.id) return;
+  const start = (src, x, y) => { stopGlide(); g = { src, x, y, l: sc.scrollLeft, dir: '', lx: x }; };
+  const move = (x, y, ev) => {
+    const dx = x - g.x, dy = y - g.y;
+    if (!g.dir) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; g.dir = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y'; }
+    if (g.dir !== 'x') return;
+    if (ev && ev.cancelable) ev.preventDefault();
+    g.lx = x; sc.scrollLeft = g.l - dx;
+  };
+  const finish = cancel => {
     const gg = g; g = null;
-    if (gg.dir !== 'x') return;
-    const ps = snaps(), from = nearest(ps, gg.l), dx = e.clientX - gg.x;
+    if (!gg || gg.dir !== 'x') return;
+    const ps = snaps(), from = nearest(ps, gg.l), dx = gg.lx - gg.x;
     let to = nearest(ps, sc.scrollLeft);
-    if (e.type === 'pointerup') {
+    if (!cancel) {
       if (dx < -30 && to <= from) to = from + 1;
       if (dx > 30 && to >= from) to = from - 1;
     }
     to = Math.max(0, Math.min(ps.length - 1, to));
-    sc.scrollTo({ left: ps[to], behavior: 'smooth' });
+    glide(ps[to]);
     if (Math.abs(dx) > 10) eatNextClick();
   };
-  sc.addEventListener('pointerup', end);
-  sc.addEventListener('pointercancel', end);
+  sc.addEventListener('touchstart', e => {
+    if (g && g.src === 'p') return;
+    if (e.touches.length !== 1) { g = null; return; }
+    start('t', e.touches[0].clientX, e.touches[0].clientY);
+  }, { passive: true });
+  sc.addEventListener('touchmove', e => { if (g && g.src === 't' && e.touches.length === 1) move(e.touches[0].clientX, e.touches[0].clientY, e); }, { passive: false });
+  sc.addEventListener('touchend', () => { if (g && g.src === 't') finish(false); });
+  sc.addEventListener('touchcancel', () => { if (g && g.src === 't') finish(true); });
+  sc.addEventListener('pointerdown', e => { if (e.pointerType === 'pen' && e.isPrimary && !(g && g.src === 't')) start('p', e.clientX, e.clientY); });
+  sc.addEventListener('pointermove', e => { if (g && g.src === 'p' && e.pointerType === 'pen') move(e.clientX, e.clientY, null); });
+  sc.addEventListener('pointerup', e => { if (g && g.src === 'p' && e.pointerType === 'pen') finish(false); });
+  sc.addEventListener('pointercancel', e => { if (g && g.src === 'p' && e.pointerType === 'pen') finish(true); });
   requestAnimationFrame(() => {
     sc.classList.toggle('xwide', sc.scrollWidth > sc.clientWidth + 2);
     if (tableX[key]) sc.scrollLeft = tableX[key];
-    mark(); sc._hd = null; stickHeads();
+    mark(); sc._hdN = null; stickHeads();
   });
 }
 
