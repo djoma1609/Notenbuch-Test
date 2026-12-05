@@ -200,6 +200,15 @@ tbody tr:hover > td { background: var(--head); }
 tfoot td { background: var(--head); font-size: 13px; color: var(--muted); border-top: 2px solid var(--line); }
 th.name, td.name { position: sticky; left: 0; z-index: 1; text-align: left; min-width: 150px; max-width: 220px; background: var(--panel); border-right: 1px solid var(--line); font-weight: 500; }
 thead th.name, tfoot td.name { background: var(--head); }
+/* Feste Kopfzeile (per Skript mitgeschoben), Namen über den Noten, spaltenweise wischen */
+thead th { position: relative; z-index: 2; }
+thead th.name { z-index: 3; }
+.scroll.nav { touch-action: pan-y; }
+.scroll.headfloat thead th { box-shadow: 0 3px 6px -3px rgba(0, 0, 0, .18); }
+.scroll.xwide tbody td:not(.name), .scroll.xwide tfoot td:not(.name) { position: relative; padding-top: 21px; }
+.cn { display: none; }
+.scroll.nameup .cn { display: block; position: absolute; top: 4px; left: 4px; right: 4px; font-size: 12px; line-height: 15px; font-weight: 500; color: #5f594e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+.scroll.nameup th.name, .scroll.nameup td.name { position: relative; }
 th .colbtn { border: none; background: transparent; padding: 3px 6px; font-weight: 600; display: block; width: 100%; border-radius: 8px; }
 th .colbtn:hover { background: var(--soft); }
 th .colbtn small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
@@ -2344,6 +2353,90 @@ async function importStudents(cls) {
   setStatus(n + ' Schüler importiert');
 }
 
+/* ---------- Tabelle: feste Kopfzeile, Namen über den Noten, spaltenweise wischen ----------
+   Kopfzeile: wird beim Herunterscrollen der Seite mitgeschoben (die Seite selbst scrollt weiter normal).
+   Seitwärts: Sobald die Tabelle nach rechts geschoben ist, wandert die Namensspalte mit hinaus und
+   der Name steht klein über jeder Zelle. Mit dem Finger (oder Stift) springt ein Wisch genau eine Spalte weiter. */
+const tableX = {};   // Seitwärts-Stellung je Reiter, bleibt beim Neuzeichnen erhalten
+let safeTop = null;
+function stickHeads() {
+  if (safeTop == null) {
+    const p = document.createElement('div');
+    p.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:env(safe-area-inset-top);visibility:hidden;pointer-events:none';
+    document.body.append(p); safeTop = p.offsetHeight; p.remove();
+  }
+  document.querySelectorAll('.scroll.nav').forEach(sc => {
+    const t = sc.firstElementChild, head = t && t.tHead;
+    if (!head) return;
+    const foot = t.tFoot ? t.tFoot.offsetHeight : 0;
+    const d = Math.round(Math.max(0, Math.min(safeTop - sc.getBoundingClientRect().top, sc.clientHeight - head.offsetHeight - foot)));
+    const v = d > 0 ? 'translateY(' + d + 'px)' : '';
+    if (sc._hd === v) return;
+    sc._hd = v; sc.classList.toggle('headfloat', d > 0);
+    for (const th of head.querySelectorAll('th')) th.style.transform = v;
+  });
+}
+let stickRaf = 0;
+document.addEventListener('scroll', () => { if (!stickRaf) stickRaf = requestAnimationFrame(() => { stickRaf = 0; stickHeads(); }); }, { passive: true, capture: true });
+addEventListener('resize', () => {
+  document.querySelectorAll('.scroll.nav').forEach(sc => sc.classList.toggle('xwide', sc.scrollWidth > sc.clientWidth + 2));
+  stickHeads();
+});
+function tableNav(sc, key) {
+  const t = sc.firstElementChild;
+  sc.classList.add('nav');
+  // Name klein in jede Zelle (sichtbar nur, wenn die Namensspalte hinausgeschoben ist)
+  for (const tr of [...t.tBodies[0].rows, ...(t.tFoot ? t.tFoot.rows : [])]) {
+    const c0 = tr.cells[0];
+    if (!c0 || !c0.classList.contains('name')) continue;
+    const b = c0.querySelector('.namebtn');
+    const nm = ((b ? b.firstChild.textContent : c0.textContent) || '').trim();
+    for (const td of [...tr.cells].slice(1)) td.prepend(h('span', { class: 'cn', 'aria-hidden': 'true' }, nm));
+  }
+  const mark = () => { sc.classList.toggle('nameup', sc.scrollLeft > 2); tableX[key] = sc.scrollLeft; };
+  sc.addEventListener('scroll', mark, { passive: true });
+  // Rastpunkte: ganz links (mit Namensspalte), danach jede Spalte bündig am linken Rand
+  const snaps = () => {
+    const ths = [...t.tHead.rows[0].cells], x0 = t.getBoundingClientRect().left, max = sc.scrollWidth - sc.clientWidth;
+    const ps = [0];
+    for (const th of ths.slice(2)) { const p = Math.min(Math.round(th.getBoundingClientRect().left - x0), max); if (p > ps[ps.length - 1] + 4) ps.push(p); }
+    return ps;
+  };
+  const nearest = (ps, x) => ps.reduce((bi, p, i) => Math.abs(p - x) < Math.abs(ps[bi] - x) ? i : bi, 0);
+  let g = null;
+  sc.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' || !e.isPrimary) { g = null; return; }
+    g = { id: e.pointerId, x: e.clientX, y: e.clientY, l: sc.scrollLeft, dir: '' };
+  });
+  sc.addEventListener('pointermove', e => {
+    if (!g || e.pointerId !== g.id) return;
+    const dx = e.clientX - g.x, dy = e.clientY - g.y;
+    if (!g.dir) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; g.dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; }
+    if (g.dir === 'x') sc.scrollLeft = g.l - dx;
+  });
+  const end = e => {
+    if (!g || e.pointerId !== g.id) return;
+    const gg = g; g = null;
+    if (gg.dir !== 'x') return;
+    const ps = snaps(), from = nearest(ps, gg.l), dx = e.clientX - gg.x;
+    let to = nearest(ps, sc.scrollLeft);
+    if (e.type === 'pointerup') {
+      if (dx < -30 && to <= from) to = from + 1;
+      if (dx > 30 && to >= from) to = from - 1;
+    }
+    to = Math.max(0, Math.min(ps.length - 1, to));
+    sc.scrollTo({ left: ps[to], behavior: 'smooth' });
+    if (Math.abs(dx) > 10) eatNextClick();
+  };
+  sc.addEventListener('pointerup', end);
+  sc.addEventListener('pointercancel', end);
+  requestAnimationFrame(() => {
+    sc.classList.toggle('xwide', sc.scrollWidth > sc.clientWidth + 2);
+    if (tableX[key]) sc.scrollLeft = tableX[key];
+    mark(); sc._hd = null; stickHeads();
+  });
+}
+
 /* ---------- Notentabelle ---------- */
 function renderGrades(panel, cls, tab) {
   const view = S.ui.view === 2 || S.ui.view === 'J' ? S.ui.view : 1;
@@ -2470,7 +2563,9 @@ function renderGrades(panel, cls, tab) {
   { const banner = soloBanner(cls); if (banner) panel.append(banner); }
   { const tools = nameTools(tbody); if (tools) panel.append(tools); }
   { const mb = maskBanner(); if (mb) panel.append(mb); }
-  panel.append(h('div', { class: 'tablewrap' + (rowView.mask ? ' masked' : '') }, h('div', { class: 'scroll' + (S.settings.showTs ? '' : ' hide-ts') }, h('table', {}, thead, tbody, rowView.solo ? null : tfoot)), plus));
+  const sc = h('div', { class: 'scroll' + (S.settings.showTs ? '' : ' hide-ts') }, h('table', {}, thead, tbody, rowView.solo ? null : tfoot));
+  panel.append(h('div', { class: 'tablewrap' + (rowView.mask ? ' masked' : '') }, sc, plus));
+  tableNav(sc, tab.id + ':' + view);
 }
 
 async function editColumn(tab, col, view) {
@@ -2617,7 +2712,9 @@ function renderList(panel, cls, tab) {
   [...tbody.rows].forEach((tr, i) => rowPress(tr, shown[i]));
   { const banner = soloBanner(cls); if (banner) panel.append(banner); }
   { const tools = nameTools(tbody); if (tools) panel.append(tools); }
-  panel.append(h('div', { class: 'tablewrap' }, h('div', { class: 'scroll' + (S.settings.showTs ? '' : ' hide-ts') }, h('table', {}, thead, tbody, rowView.solo ? null : tfoot)), plus));
+  const sc = h('div', { class: 'scroll' + (S.settings.showTs ? '' : ' hide-ts') }, h('table', {}, thead, tbody, rowView.solo ? null : tfoot));
+  panel.append(h('div', { class: 'tablewrap' }, sc, plus));
+  tableNav(sc, tab.id);
 }
 async function editListColumn(tab, col) {
   const isNew = !col;
