@@ -1935,7 +1935,7 @@ function kiRequest(cls, tab, text, colId) {
 /* Anfrage an die KI. Test- und produktive Seite: direkt mit dem eigenen Schlüssel der Lehrkraft.
    Kollegen-Seite: über den kleinen Server der Lehrkraft (KI_PROXY) mit Zugangscode – kein Schlüssel in der Seite.
    Der Server schickt Leerzeichen, solange die KI rechnet, und am Ende die Antwort mit ihrem Status (_status). */
-async function kiPost(body, key, ms) {
+async function kiPostOnce(body, key, ms) {
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), ms);
   let res;
   try {
@@ -1961,6 +1961,21 @@ async function kiPost(body, key, ms) {
   if (msg.stop_reason === 'refusal') throw new Error('Die KI hat diese Anfrage abgelehnt.');
   if (msg.stop_reason === 'max_tokens') throw new Error('Die Antwort der KI war zu lang und wurde abgeschnitten. Bitte noch einmal.');
   return msg;
+}
+/* Ist ein Antwort-Schema für die KI zu umfangreich („grammar is too large“), fragt das Pultbuch noch einmal ohne
+   festes Schema: Das Schema steht dann im Auftrag, und aus der Antwort wird das JSON herausgelöst. */
+async function kiPost(body, key, ms) {
+  try { return await kiPostOnce(body, key, ms); }
+  catch (e) {
+    const fmt = body.output_config && body.output_config.format;
+    if (!fmt || !/grammar|schema/i.test(e.message)) throw e;
+    const oc = Object.assign({}, body.output_config); delete oc.format;
+    const sys = (body.system || '') + '\n\nAntworte ausschließlich mit einem einzigen JSON-Objekt – ohne Erklärtext und ohne ```-Zeichen –, das genau diesem JSON-Schema entspricht (alle Pflichtfelder, keine weiteren Felder):\n' + JSON.stringify(fmt.schema);
+    const msg = await kiPostOnce(Object.assign({}, body, { system: sys, output_config: oc }), key, ms);
+    const b = (msg.content || []).find(x => x.type === 'text');
+    if (b) { const t = b.text, i = t.indexOf('{'), j = t.lastIndexOf('}'); if (i >= 0 && j > i) b.text = t.slice(i, j + 1); }
+    return msg;
+  }
 }
 async function askKI(cls, tab, text, colId, key) {
   const req = kiRequest(cls, tab, text, colId);
