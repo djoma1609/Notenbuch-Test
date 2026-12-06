@@ -3801,7 +3801,7 @@ async function editExam(tab, col, draft) {
   autoL(); drawDiff(); draw();
   const textTa = h('textarea', { rows: 4, value: ex.text || '', oninput: e => { ex.text = e.target.value; } });
   // Musterlösung mit Erwartungen: Seiten liegen wie die Scans in der OneDrive, die KI liest sie bei jeder Prüfung mit.
-  const solBox = h('div', { class: 'exsol' }), solMsg = h('span', { class: 'hint' }), urls = [];
+  const solBox = h('div', { class: 'exsol' }), solMsg = h('p', { class: 'hint' }), urls = [];
   const readBtn = h('button', { type: 'button' }, '✦ Aufgaben daraus übernehmen');
   const drawSol = () => {
     solBox.replaceChildren(...ex.sol.map((s, i) => {
@@ -3818,12 +3818,34 @@ async function editExam(tab, col, draft) {
     readBtn.hidden = !ex.sol.length;
   };
   const pick = camera => {
-    const inp = h('input', { type: 'file', accept: camera ? 'image/*' : 'application/pdf,image/*', hidden: true, multiple: !camera, capture: camera ? 'environment' : null });
+    const inp = h('input', { type: 'file', accept: camera ? 'image/*' : 'application/pdf,image/*,.docx,' + MK_DOCX, hidden: true, multiple: !camera, capture: camera ? 'environment' : null });
     inp.addEventListener('change', async () => {
-      const files = [...inp.files]; inp.remove();
-      if (!files.length) return;
+      const all = [...inp.files]; inp.remove();
+      if (!all.length) return;
+      const isDocx = f => /\.docx$/i.test(f.name || '') || f.type === MK_DOCX, files = all.filter(f => !isDocx(f)), words = all.filter(isDocx);
       solMsg.textContent = 'Wird abgelegt …';
       try {
+        // Word-Datei (Wunsch der Lehrkraft, 06.12.2026): Zeichnungen daraus als Seiten der Musterlösung, den Text liest die KI
+        // und legt daraus die Aufgaben mit Punkten und Erwartungen an – wie „Aufgaben daraus übernehmen“.
+        for (const f of words) {
+          const key = (kiConf().key || '').trim();
+          if (!key) throw new Error(IS_KOLLEGEN ? 'Für Word-Dateien in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Für Word-Dateien den Zugangsschlüssel in der Schnelleingabe unter „KI-Hilfe“ eintragen.');
+          const filled = ex.tasks.some(t => (t.exp || '').trim()) || ex.tasks.length > 1;
+          if (filled && !await confirmDlg('Aufgaben übernehmen', 'Die KI liest „' + f.name + '“ und ersetzt die Aufgaben. Schon vergebene Punkte passen dann nicht mehr zu den Aufgaben. Weiter?', 'Ersetzen')) continue;
+          solMsg.textContent = 'Die KI liest „' + f.name + '“ … (dauert etwa eine Minute)';
+          const text = await mkDocxText(f);
+          if (!text.trim()) throw new Error('In „' + f.name + '“ steht kein Text.');
+          let pages = [];
+          try { pages = await mkSolPages(f); } catch (e) {}
+          const o = await examCall(EXAM_READ_SYSTEM, EXAM_READ_SCHEMA, [{ type: 'text', text: 'Musterlösung bzw. Erwartungshorizont als Text aus der Word-Datei „' + f.name + '“ (Zeichnungen fehlen im Text):\n\n' + text }], key);
+          const tasks = (o.aufgaben || []).map(a => ({ id: uid(), name: String(a.name || 'Aufgabe').trim(), max: Math.max(0, Math.round((+a.punkte || 0) * 2) / 2), exp: String(a.erwartung || '') }));
+          if (!tasks.length) throw new Error('In „' + f.name + '“ wurden keine Aufgaben gefunden.');
+          ex.tasks = tasks; draw();
+          if (!(ex.text || '').trim() && o.text) { ex.text = String(o.text); textTa.value = ex.text; }
+          for (const buf of pages) { const name = 'scan-' + uid() + '.jpg'; await scanStore('readwrite', s => s.put(buf, name)); ex.sol.push({ name, t: nowIso() }); ex._added.push(name); }
+          solMsg.textContent = tasks.length + ' Aufgaben aus „' + f.name + '“ übernommen' + (pages.length ? ', Zeichnungen als Musterlösung' : '') + ' – bitte Punkte und Erwartungen prüfen.';
+        }
+        if (!files.length) { drawSol(); return; }
         for (const f of files) {
           const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
           for (const buf of isPdf ? await scanPdf(f) : [await scanShrink(f)]) {
@@ -4005,11 +4027,11 @@ async function editExam(tab, col, draft) {
   if (col.exam) actions.push({ label: 'Erwartungshorizont entfernen', cls: 'danger left', value: 'del' });
   const r = await dlg('Erwartungshorizont – ' + col.name, h('div', {},
     h('h3', { class: 'sec' }, 'Musterlösung mit Erwartungen'),
-    h('p', { class: 'hint' }, 'Ihre Lösung bzw. Ihren Erwartungshorizont scannen, fotografieren oder als PDF ablegen. Die KI liest diese Seiten bei jeder Prüfung mit.'),
+    h('p', { class: 'hint' }, 'Ihre Lösung bzw. Ihren Erwartungshorizont scannen, fotografieren oder als PDF oder Word-Datei ablegen. Die KI liest diese Seiten bei jeder Prüfung mit. Eine mit „Überprüfung erstellen“ erstellte Arbeit steht hier schon von selbst.'),
     h('div', { class: 'scantools' }, h('button', { type: 'button', class: 'primary', onclick: async () => {
       await docScanner(null, null, null, null, { label: 'Musterlösung', onPage: async buf => { const name = 'scan-' + uid() + '.jpg'; await scanStore('readwrite', s => s.put(buf, name)); ex.sol.push({ name, t: nowIso() }); ex._added.push(name); } });
       drawSol(); } }, 'Scannen'),
-      iconBtn('image', 'Datei oder PDF auswählen', () => pick(false)), readBtn, solMsg),
+      iconBtn('image', 'Bild, PDF oder Word-Datei auswählen', () => pick(false)), readBtn), solMsg,
     solBox,
     field('Die ganze Arbeit: Aufgabenstellung und Hinweise (wird der KI mitgegeben)', textTa),
     h('h3', { class: 'sec low' }, 'Differenzierung'), diffBox,
@@ -5576,6 +5598,36 @@ async function mkPut(col, name, body, type) {
   if (!r.ok) throw await httpError(r);
 }
 const MK_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+/* Gleich nach dem Erstellen oder Sichten wird die neueste Fassung zum Erwartungshorizont der Leistung (Wunsch der Lehrkraft,
+   06.12.2026): Aufgaben mit Punkten, Auftrag und Erwartung, Zeichnungen als Musterlösung. Nur solange dort nichts Eigenes steht
+   (leer, Platzhalter oder unverändert die letzte Übernahme) und niemand Punkte hat. „Abschließen“ ersetzt sie durch die endgültige Fassung. */
+async function mkToExam(cls, tab, col, spec, ehBlob, job) {
+  const ex = col.exam, sig = e => JSON.stringify((e.tasks || []).map(t => [t.name, t.max, t.exp, t.lmax || null]));
+  const bare = !ex || (ex.tasks.length <= 1 && !ex.tasks.some(t => (t.exp || '').trim())) || (ex.mkSig && ex.mkSig === sig(ex));
+  if (!bare || cls.students.some(s => getCell(tab, s.id, col.id + ':p'))) return false;
+  const q = v => Math.max(0, Math.round((+v || 0) * 4) / 4);
+  const part = s => [String(s.text || '').trim() && 'Auftrag: ' + String(s.text).trim(),
+    (s.teile || []).length && 'Teile: ' + s.teile.map(t => String(t.text || '').trim() + ' (' + mkPkt(t.punkte) + ' P.)').join('; '),
+    String(s.erwartung || '').trim() && 'Erwartung: ' + String(s.erwartung).trim()].filter(Boolean).join('\n');
+  const tasks = (spec.aufgaben || []).map((a, i) => {
+    const L = a.stufen && a.stufen.length > 1 ? a.stufen : null, top = L ? L[L.length - 1] : a;
+    return Object.assign({ id: uid(), name: String(a.titel || 'Aufgabe ' + (i + 1)).trim(), max: q(top.punkte),
+      exp: L ? L.map((s, li) => 'Stufe ' + (li + 1) + ':\n' + part(s)).join('\n\n') : part(a) }, L ? { lmax: L.slice(0, -1).map(s => q(s.punkte)) } : {});
+  });
+  if (!tasks.length) return false;
+  col.exam = Object.assign({ sol: [], key: EXAM_KEY.slice(), tend: false }, ex || {}, { text: [spec.hinweis, spec.schluss].map(s => String(s || '').trim()).filter(Boolean).join('\n'), tasks });
+  if (job.stufen && job.stufen.length > 1) col.exam.diff = { levels: job.stufen.map(l => ({ name: String(l.name || 'Stufe'), best: String(l.best || '1') })) };
+  // Zeichnungen als Musterlösung (frühere automatische ersetzen, selbst abgelegte Seiten bleiben)
+  try {
+    const pages = await mkSolPages(ehBlob), auto = s => s.name.startsWith('scan-ml-'), alt = (col.exam.sol || []).filter(auto), neu = [];
+    for (const buf of pages) { const name = 'scan-ml-' + uid() + '.jpg'; await scanStore('readwrite', s => s.put(buf, name)); neu.push({ name, t: nowIso() }); }
+    if (alt.length) scanForget(alt.map(s => s.name));
+    col.exam.sol = (col.exam.sol || []).filter(s => !auto(s)).concat(neu);
+  } catch (e) {}
+  col.exam.mkSig = sig(col.exam);
+  col.scan = true; col.m = nowIso(); save(); render(); scanSync();
+  return true;
+}
 /* Ein Auftrag aus dem Fenster „Überprüfung erstellen“, direkt mit der KI erledigt. */
 async function mkKI(cls, tab, col, mk, job, files) {
   if (!auth || !navigator.onLine) throw new Error('Dafür bitte mit Internet bei OneDrive anmelden.');
@@ -5592,7 +5644,9 @@ async function mkKI(cls, tab, col, mk, job, files) {
     spec.kopf = Object.assign({}, job.kopf, { punkte: mkSum(spec) }); spec.stufen = job.stufen || [];
     const v = (mk.v || 0) + 1;
     await mkPut(col, label + ' v' + v + '.docx', await mkDocx(spec, false), MK_DOCX);
-    await mkPut(col, 'Erwartungshorizont v' + v + '.docx', await mkDocx(spec, true), MK_DOCX);
+    const ehBlob = await mkDocx(spec, true);
+    await mkPut(col, 'Erwartungshorizont v' + v + '.docx', ehBlob, MK_DOCX);
+    try { await mkToExam(cls, tab, col, spec, ehBlob, job); } catch (e) {}
     await mkPut(col, 'Hinweise v' + v + '.txt', (spec.hinweise_lehrkraft || '').trim() || 'Keine Hinweise.', 'text/plain; charset=utf-8');
     await mkPut(col, '_ki/spec-v' + v + '.json', JSON.stringify(spec), 'application/json');
     mk.v = v; mk.spec = v;
