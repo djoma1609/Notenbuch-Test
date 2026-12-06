@@ -525,7 +525,12 @@ dialog.exfulldlg::backdrop { background: var(--panel); }
 .exink { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); padding: 0; }
 .exink.on { box-shadow: 0 0 0 2px var(--ink); }
 .exlvdef { border-left: 3px solid var(--line); padding-left: 10px; margin: 6px 0; }
-.mknote { white-space: pre-wrap; font-size: 14px; line-height: 1.45; padding: 6px 0; }
+.mknote { font-size: 14px; line-height: 1.45; padding: 6px 0; }
+.mknote h4 { margin: 12px 0 4px; font-size: 14px; }
+.mknote h4:first-child { margin-top: 2px; }
+.mknote ul { margin: 0 0 6px; padding-left: 20px; }
+.mknote li { margin: 2px 0; }
+.mknote p { margin: 4px 0; white-space: pre-wrap; }
 .mkbtns { flex-wrap: wrap; }
 .exnavgap { width: 28px; }
 html, body, * { scrollbar-width: none; }   /* Bildlaufleisten nirgends zeigen – gescrollt wird trotzdem */
@@ -4772,8 +4777,8 @@ function examDialog(cls, tab, st, col) {
       k ? h('button', { type: 'button', onclick: takeAll }, 'Alle Vorschläge übernehmen') : null,
       kiMsg].filter(Boolean));
     if (!pages.length) kiMsg.textContent = col.scan ? 'Noch kein Scan – die KI braucht die Seiten.' : '';
-    else if (k && !kiMsg.dataset.busy) kiMsg.textContent = 'Vorschlag ' + (k.von ? 'von ' + k.von + ' ' : '') + 'vom ' + fmtTs(k.at) + (k.g ? ' · Rückmeldung: ' + k.g : '');
-    else if (!key) kiMsg.textContent = IS_KOLLEGEN ? 'Noch kein Vorschlag. Für die KI in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Noch kein Vorschlag. Korrigieren lassen: Arbeiten in den OneDrive-Ordner „Klausuren“ legen und Claude am Laptop Bescheid geben, danach oben „Korrekturen holen“.';
+    else if (k && !kiMsg.dataset.busy) kiMsg.textContent = 'Vorschlag ' + (k.von ? 'von Korrifix ' : '') + 'vom ' + fmtTs(k.at) + (k.g ? ' · Rückmeldung: ' + k.g : '');
+    else if (!key) kiMsg.textContent = IS_KOLLEGEN ? 'Noch kein Vorschlag. Für die KI in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Noch kein Vorschlag. Korrigieren lassen: Arbeiten in den OneDrive-Ordner „Klausuren“ legen und Korrifix am Laptop starten, danach oben „Korrekturen holen“.';
   };
   const runKi = async () => {
     if (!await maskDialog(cls, tab, col, [st])) return;
@@ -5629,7 +5634,7 @@ const MK_SYSTEM = `Du erstellst für eine Lehrkraft eine schriftliche Überprüf
 - Stufen (nur wenn welche vorgegeben sind): Aufgaben „für alle“ haben „stufen“ leer. Sonst je Aufgabe genau eine Fassung je Stufe in derselben Reihenfolge (leicht zuerst): gleiches Thema, leichtere Zahlen oder mehr Hilfe. Punkte der schwersten Stufe in „punkte“ der Aufgabe wiederholen. Wähle die Punkte der leichteren Stufen so, dass „nur leichte Stufe, alles richtig“ zusammen mit den Aufgaben für alle genau die vorgegebene beste Note ergibt. Notenschlüssel: Note 1 ab 87 %, 2 ab 73 %, 3 ab 59 %, 4 ab 45 %, 5 ab 18 %, darunter 6; Tendenz + und − in Dritteln der Stufe.
 - Ohne Stufen ist „stufen“ bei jeder Aufgabe leer.
 - „hinweis“: ein kurzer Satz unter der Kopfzeile (z. B. Hilfsmittel) oder leer. „schluss“: z. B. „Viel Erfolg!“.
-- „hinweise_lehrkraft“: kurz, Deutsch, ohne Fachbegriffe – Aufbau, Punkte, beste Note je Stufe, was bewusst so gewählt ist, offene Fragen.
+- „hinweise_lehrkraft“: kurz, Deutsch, ohne Fachbegriffe, gegliedert. Je Abschnitt eine Zeile mit der Überschrift und Doppelpunkt, darunter kurze Stichpunkte, die mit „- “ beginnen (je höchstens ein Satz). Abschnitte in dieser Reihenfolge, leere weglassen: „Aufbau:“ (Aufgaben, Punkte, Zeit, Anteile Wiedergeben/Anwenden/Erklären), „Notenschlüssel:“ (je Note ein Stichpunkt; bei Stufen die beste Note je Stufe), „Bewusst so gewählt:“, „Beim Korrigieren beachten:“, „Offene Fragen und Abwandlungen:“.
 - Rechtschreibung und Zeichensetzung fehlerfrei.
 - Die Schüler sehen keine Punkte (die Gewichtung kann sich bei der Korrektur noch ändern); Punkte stehen nur im Erwartungshorizont. Trotzdem jede Aufgabe mit Punkten beschreiben.
 - Koordinatensysteme, Geraden, Figuren, Schaubilder: Jedes Ergebnis vorher nachrechnen, nie annehmen – liegen Punkte auf einer Geraden (Steigung von A nach B mit der von B nach C vergleichen), Mittelpunkte, Spiegelpunkte, fehlende Eckpunkte, Schnittpunkte mit den Achsen. Bei „Liegen die Punkte auf einer Geraden?“ möglichst ein Ja- und ein Nein-Beispiel.
@@ -5697,6 +5702,25 @@ async function mkPut(col, name, body, type) {
   if (!r.ok) throw await httpError(r);
 }
 const MK_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+/* Hinweise gegliedert anzeigen (Wunsch der Lehrkraft, 06.12.2026): „Überschrift:“-Zeilen fett, „- “-Zeilen als Liste.
+   Ältere Hinweise am Stück werden an „Aufbau:“, „Offene Frage:“ usw. und an Satzenden in Stichpunkte geteilt. */
+function mkNoteView(t) {
+  let lines = String(t || '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean);
+  if (!lines.some(l => /^[-•–]\s/.test(l))) {   // Fließtext: in Sätze teilen, „Wort:“ am Satzanfang wird Überschrift
+    lines = lines.join(' ').split(/(?<=[.!?])\s+(?=[A-ZÄÖÜ])/).flatMap(s => {
+      const m = /^([A-ZÄÖÜ][^:.]{2,40}):\s*(.+)$/.exec(s);
+      return m ? [m[1] + ':', '- ' + m[2]] : ['- ' + s];
+    });
+  }
+  const out = []; let ul = null;
+  for (const l of lines) {
+    const li = /^[-•–]\s+(.*)$/.exec(l);
+    if (li) { if (!ul) { ul = h('ul', {}); out.push(ul); } ul.append(h('li', {}, li[1])); continue; }
+    ul = null;
+    out.push(/:$/.test(l) && l.length < 60 ? h('h4', {}, l.slice(0, -1)) : h('p', {}, l));
+  }
+  return h('div', { class: 'mknote' }, out);
+}
 /* Gleich nach dem Erstellen oder Sichten wird die neueste Fassung zum Erwartungshorizont der Leistung (Wunsch der Lehrkraft,
    06.12.2026): Aufgaben mit Punkten, Auftrag und Erwartung, Zeichnungen als Musterlösung. Nur solange dort nichts Eigenes steht
    (leer, Platzhalter oder unverändert die letzte Übernahme) und niemand Punkte hat. „Abschließen“ ersetzt sie durch die endgültige Fassung. */
@@ -5897,10 +5921,10 @@ async function mkDialog(tab, col) {
     fileMsg.textContent = 'Suche Dateien …';
     try { files = await mkFiles(col); } catch (e) { fileMsg.textContent = e.message; return; }
     if (files.length) { abDone = ''; ablageSoon(); }   // neue Fassungen auch in die lesbare Ablage
-    fileMsg.textContent = files.length ? '' : (mk.sent ? (IS_KOLLEGEN ? 'Noch keine Dateien.' : 'Auftrag übergeben ' + fmtTs(mk.sent) + ' – Claude erstellt die Dateien am Laptop. Später hier neu laden.') : 'Noch keine Dateien.');
+    fileMsg.textContent = files.length ? '' : (mk.sent ? (IS_KOLLEGEN ? 'Noch keine Dateien.' : 'Auftrag übergeben ' + fmtTs(mk.sent) + ' – Korrifix erstellt die Dateien am Laptop. Später hier neu laden.') : 'Noch keine Dateien.');
     const notes = files.filter(f => /\.txt$/i.test(f.name));
     const noteBox = h('div', {});
-    if (notes.length) loadFile(notes[0]).then(b => b.text()).then(t => noteBox.replaceChildren(h('details', { open: true }, h('summary', {}, 'Hinweise von Claude (' + fmtTs(notes[0].lastModifiedDateTime) + ')'), h('div', { class: 'mknote' }, t)))).catch(() => {});
+    if (notes.length) loadFile(notes[0]).then(b => b.text()).then(t => noteBox.replaceChildren(h('details', { open: true }, h('summary', {}, 'Hinweise von Korrifix (' + fmtTs(notes[0].lastModifiedDateTime) + ')'), mkNoteView(t)))).catch(() => {});
     fileBox.replaceChildren(noteBox, ...files.filter(f => !/\.txt$/i.test(f.name)).map(f => h('div', { class: 'exrow inboxrow' },
       h('span', { class: 'grow' }, h('b', {}, f.name), h('br'), h('span', { class: 'hint' }, fmtTs(f.lastModifiedDateTime))),
       iconBtn('export', 'Herunterladen oder teilen', async () => {
@@ -5938,7 +5962,7 @@ async function mkDialog(tab, col) {
   const bMake = h('button', { type: 'button', class: 'primary' }, 'Entwurf erstellen lassen');
   bMake.addEventListener('click', () => {
     if (!mk.mat.length && !mk.wunsch.trim()) { msg.textContent = 'Bitte Material scannen oder Wünsche eintragen.'; return; }
-    run(bMake, () => order('erstellen'), IS_KOLLEGEN ? 'Fertig: Überprüfung, Erwartungshorizont und Hinweise liegen unten bei den Fassungen.' : 'Übergeben. Claude erstellt Überprüfung und Erwartungshorizont am Laptop (meist innerhalb einer halben Stunde).');
+    run(bMake, () => order('erstellen'), IS_KOLLEGEN ? 'Fertig: Überprüfung, Erwartungshorizont und Hinweise liegen unten bei den Fassungen.' : 'Übergeben. Korrifix erstellt Überprüfung und Erwartungshorizont am Laptop (meist innerhalb einer halben Stunde).');
   });
   const bUp = h('button', { type: 'button' }, 'Überarbeitete Fassung hochladen');
   bUp.addEventListener('click', () => {
@@ -5952,7 +5976,7 @@ async function mkDialog(tab, col) {
           headers: { Authorization: 'Bearer ' + await getToken(), 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }, body: f });
         if (!r.ok) throw await httpError(r);
         await order('sichten', { datei: name });
-      }, IS_KOLLEGEN ? 'Gesichtet: Ein Vorschlag mit Hinweisen liegt unten bei den Fassungen.' : 'Hochgeladen. Claude sichtet die Fassung und schreibt Vorschläge dazu.');
+      }, IS_KOLLEGEN ? 'Gesichtet: Ein Vorschlag mit Hinweisen liegt unten bei den Fassungen.' : 'Hochgeladen. Korrifix sichtet die Fassung und schreibt Vorschläge dazu.');
     });
     fileBox.after(inp); inp.click();
   });
@@ -5961,7 +5985,7 @@ async function mkDialog(tab, col) {
     const docs = files.filter(isDocx);
     if (!docs.length) { msg.textContent = 'Es gibt noch keine Word-Datei zum Abschließen.'; return; }
     const sel = h('select', {}, docs.map((f, i) => h('option', { value: i }, f.name)));
-    const ok = await dlg('Abschließen', h('div', {}, h('p', {}, IS_KOLLEGEN ? 'Welche Fassung ist die endgültige? Die KI macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen).' : 'Welche Fassung ist die endgültige? Claude macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen, Musterlösung). Er kommt über „Korrekturen holen“ ins Notenbuch.'), field('Endgültige Fassung', sel)),
+    const ok = await dlg('Abschließen', h('div', {}, h('p', {}, IS_KOLLEGEN ? 'Welche Fassung ist die endgültige? Die KI macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen).' : 'Welche Fassung ist die endgültige? Korrifix macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen, Musterlösung). Er kommt über „Korrekturen holen“ ins Notenbuch.'), field('Endgültige Fassung', sel)),
       [{ label: 'Abbrechen', value: null }, { label: 'Abschließen', primary: true, value: 'ok' }]);
     if (ok !== 'ok') return;
     run(bDone, () => order('abschliessen', { datei: docs[+sel.value].name }), IS_KOLLEGEN ? 'Abgeschlossen: Der Erwartungshorizont steht jetzt in der Leistung (Aufgaben und Punkte).' : 'Übergeben. Danach im Fach „Korrekturen holen“ – dort steht der Erwartungshorizont zum Holen bereit.');
@@ -6179,7 +6203,7 @@ async function fetchCorrections(cls, tab) {
     btn.addEventListener('click', async () => {
       if (!await maskDialog(cls, tab, col, cls.students)) return;
       btn.disabled = true; st.textContent = 'Wird übergeben …';
-      try { const k = await orderCorrection(cls, tab, col, t => { st.textContent = t; }); st.textContent = k + ' Arbeiten übergeben. Claude korrigiert am Laptop; danach hier unten „Holen“.'; btn.textContent = '✓'; }
+      try { const k = await orderCorrection(cls, tab, col, t => { st.textContent = t; }); st.textContent = k + ' Arbeiten übergeben. Korrifix korrigiert am Laptop; danach hier unten „Holen“.'; btn.textContent = '✓'; }
       catch (e) { st.textContent = e.message; btn.disabled = false; }
     });
     return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), col.exam ? st : h('span', { class: 'hint' }, 'Zuerst in der Leistung „Leistung korrigieren“ einschalten und die Musterlösung ablegen.')), btn);
