@@ -1413,7 +1413,7 @@ function renderDrawer() {
     ...act('Rundgang', () => { toggleDrawer(false); setTimeout(tour, 250); }),
     ...act('Meine Schule', schuleDialog),
     ...(IS_KOLLEGEN ? act('Korrifix-Zugangscode', kiCodeDialog) : []),
-    ...act('KI-Verbrauch', kiUseDialog),
+    ...act('Korrifix-Verbrauch', kiUseDialog),
     ...act('Name in der Begrüßung', editName),
     // Schriftprobe für Punkte, Haken und Berichtigungen: in einer eigenen, großen Ansicht statt in der schmalen Leiste
     h('button', { type: 'button', class: 'row', onclick: () => { toggleDrawer(false); handDialog(); } }, 'Meine Handschrift'),
@@ -1995,7 +1995,7 @@ function kiUseDialog() {
           h('li', {}, h('span', {}, w + ' (' + b.n + '×)'), h('b', {}, usd(b.usd))))))) ] :
       h('p', {}, 'Noch keine KI-Anfrage gezählt.'),
     h('p', { class: 'hint' }, 'Gezählt wird seit dem 06.12.2026 auf allen Geräten, die abgeglichen werden. Ungefähre Werte nach Preisliste; abgerechnet wird in US-Dollar. Den genauen Betrag und das restliche Guthaben zeigt die Anthropic Console unter „Usage“ und „Billing“.'));
-  return dlg('KI-Verbrauch', body, [{ label: 'Schließen', value: null }]);
+  return dlg('Korrifix-Verbrauch', body, [{ label: 'Schließen', value: null }]);
 }
 /* Anfrage an die KI. Test- und produktive Seite: direkt mit dem eigenen Schlüssel der Lehrkraft.
    Kollegen-Seite: über den kleinen Server der Lehrkraft (KI_PROXY) mit Zugangscode – kein Schlüssel in der Seite.
