@@ -5577,6 +5577,7 @@ async function mkDialog(tab, col) {
     if (!auth || !navigator.onLine) { fileMsg.textContent = 'Zum Anzeigen der Dateien bitte mit Internet bei OneDrive anmelden.'; return; }
     fileMsg.textContent = 'Suche Dateien …';
     try { files = await mkFiles(col); } catch (e) { fileMsg.textContent = e.message; return; }
+    if (files.length) { abDone = ''; ablageSoon(); }   // neue Fassungen auch in die lesbare Ablage
     fileMsg.textContent = files.length ? '' : (mk.sent ? (IS_KOLLEGEN ? 'Noch keine Dateien.' : 'Auftrag übergeben ' + fmtTs(mk.sent) + ' – Claude erstellt die Dateien am Laptop. Später hier neu laden.') : 'Noch keine Dateien.');
     const notes = files.filter(f => /\.txt$/i.test(f.name));
     const noteBox = h('div', {});
@@ -6158,7 +6159,8 @@ function ablagePlan() {
           const dir = abUniq(usedS, abSafe(st.name));
           pages.forEach((p, i) => { files[dir + '/Seite ' + (i + 1) + '.jpg'] = { kind: 'scan', src: p.name }; });
         }
-        const mk = col.mk && col.mk.v ? 'mk' + col.mk.v : '';
+        // Überprüfung: am Pultbuch erstellt (v) oder als Auftrag an Claude am Laptop übergeben (sent)
+        const mk = col.mk && (col.mk.v || col.mk.sent) ? 'mk' + (col.mk.v || col.mk.sent) : '';
         if (!mk && !Object.keys(files).length) continue;
         plan[col.id] = { base: AB_ROOT + '/' + cn + '/' + tn + '/' + abUniq(usedL, abSafe(col.name)), cls, tab, col, files, mk };
       }
