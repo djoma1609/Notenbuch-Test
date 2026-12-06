@@ -207,8 +207,6 @@ thead th.name { position: relative; z-index: 3; }
 .scroll.headfloat thead th { box-shadow: 0 3px 6px -3px rgba(0, 0, 0, .18); }
 .scroll.xwide tbody td:not(.name), .scroll.xwide tfoot td:not(.name) { position: relative; padding-top: 21px; }
 .cn { display: none; }
-#headcap { position: fixed; top: 0; left: 0; right: 0; z-index: 30; background: var(--head); box-shadow: 0 1px 0 var(--line); pointer-events: none; }
-#headcap[hidden] { display: none; }
 .scroll.nameup td.lead > .cn { display: block; position: absolute; z-index: 1; top: 4px; left: 8px; max-width: 230px; font-size: 12.5px; line-height: 15px; font-weight: 600; color: #3c3a35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; pointer-events: none; }
 .scroll.nameup th.name, .scroll.nameup td.name { position: relative; }
 /* Auf Touch-Geräten schiebt nur das eigene Wischen (rastet spaltenweise ein), nicht das eingebaute Scrollen */
@@ -1095,7 +1093,6 @@ function soloBanner(cls) {
 }
 
 function render() {
-  requestAnimationFrame(stickHeads);   // Streifen über der Kopfzeile verschwindet, wenn keine Tabelle mehr da ist
   if (!curClass()) S.ui.classId = S.classes[0] ? S.classes[0].id : null;
   const cls = curClass();
   const ct = document.getElementById('classTabs');
@@ -2374,7 +2371,6 @@ function stickHeads() {
     const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     if (ios) safeTop += 72;
   }
-  // Einfarbiger Streifen über der mitlaufenden Kopfzeile: Unter der iOS-Glasfläche liegt so nur eine ruhige Farbe
   document.querySelectorAll('.scroll.nav').forEach(sc => {
     const t = sc.firstElementChild, head = t && t.tHead;
     if (!head) return;
@@ -2385,10 +2381,6 @@ function stickHeads() {
     sc._hdN = d; sc.classList.toggle('headfloat', d > 0);
     for (const th of head.querySelectorAll('th')) th.style.top = d ? d + 'px' : '';
   });
-  const fl = safeTop > 0 && document.querySelector('.scroll.nav.headfloat');
-  let cap = document.getElementById('headcap');
-  if (fl && !cap) { cap = h('div', { id: 'headcap', 'aria-hidden': 'true' }); document.body.append(cap); }
-  if (cap) { cap.style.height = safeTop + 'px'; cap.hidden = !fl; }
 }
 let stickRaf = 0;
 document.addEventListener('scroll', () => { if (!stickRaf) stickRaf = requestAnimationFrame(() => { stickRaf = 0; stickHeads(); }); }, { passive: true, capture: true });
