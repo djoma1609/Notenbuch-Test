@@ -2797,6 +2797,15 @@ async function editListColumn(tab, col) {
 }
 
 /* ---------- Sicherung & Einstellungen ---------- */
+/* Dateien weitergeben: Am Laptop (Maus) direkt herunterladen; auf iPhone/iPad das Teilen-Fenster (z. B. „In Dateien sichern“).
+   Klappt das Teilen nicht (z. B. weil das Laden zu lange dauerte und der Browser es dann verweigert), wird ebenfalls heruntergeladen. */
+async function shareOrDownload(files) {
+  const touch = matchMedia('(pointer: coarse)').matches;
+  if (touch && navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  files.forEach(f => download(f, f.name, f.type || 'application/octet-stream'));
+}
 function download(content, filename, mime) {
   const url = URL.createObjectURL(new Blob([content], { type: mime }));
   const a = h('a', { href: url, download: filename.replace(/[\\/:*?"<>|]/g, '_') });
@@ -4701,7 +4710,7 @@ function examDialog(cls, tab, st, col) {
     const shareOne = async () => {
       const blob = await new Promise(res => fc.toBlob(res, 'image/jpeg', 0.85)); if (!blob) return;
       const f = new File([blob], (col.name + ' ' + st.name + ' S' + (idx + 1) + '.jpg').replace(/[\\/:*?"<>|]/g, '_'), { type: 'image/jpeg' });
-      if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch (e) {} } else download(f, f.name, 'image/jpeg');
+      await shareOrDownload([f]);
     };
     const fwrap = h('div', { class: 'exwrap exfullwrap' }, fc, flayer);
     const scroller = h('div', { class: 'exfullpg' }, fwrap);
@@ -4939,8 +4948,7 @@ function examDialog(cls, tab, st, col) {
       if (blob) files.push(new File([blob], (col.name + ' ' + st.name + ' S' + (i + 1) + '.jpg').replace(/[\\/:*?"<>|]/g, '_'), { type: 'image/jpeg' }));
     }
     if (!files.length) return;
-    if (navigator.canShare && navigator.canShare({ files })) { try { await navigator.share({ files }); } catch (e) {} }
-    else files.forEach(f => download(f, f.name, 'image/jpeg'));
+    await shareOrDownload(files);
   };
   drawTasks(); drawKi(); drawSpell(); drawMarks(); drawShow(); drawUndo(); paintHead();
   // Voriger/Nächster: lösen die (ausgeblendeten) Knöpfe unten im Fenster aus – so bleibt alles auf einem Bildschirm.
@@ -5578,8 +5586,7 @@ async function mkDialog(tab, col) {
       iconBtn('export', 'Herunterladen oder teilen', async () => {
         try {
           const blob = await loadFile(f), file = new File([blob], f.name, { type: blob.type || 'application/octet-stream' });
-          if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); } catch (e) {} }
-          else download(blob, f.name, file.type);
+          await shareOrDownload([file]);
         } catch (e) { fileMsg.textContent = e.message; }
       }))));
   };
