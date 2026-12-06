@@ -3796,7 +3796,7 @@ async function editExam(tab, col, draft) {
         field('Stufe ' + (i + 1) + ' – Name', h('input', { type: 'text', value: lv.name, oninput: e => { lv.name = e.target.value; }, onchange: () => draw() })),
         i === L.length - 1 ? h('p', { class: 'hint' }, 'Nur diese Stufe: bis Note 1') : field('Nur diese Stufe: höchstens Note', h('select', { onchange: e => { lv.best = e.target.value; autoL(); draw(); } },
           GRADES.map(g => h('option', { value: g, selected: g === lv.best }, g.replace('-', '−'))))))) : []),
-      L ? h('p', { class: 'hint' }, 'Die Höchstpunkte der leichteren Stufen werden aus der Note vorgeschlagen und lassen sich je Aufgabe ändern. Die Note bezieht sich immer auf die volle Punktzahl der schwersten Stufe.') : null);
+      L ? h('p', { class: 'hint' }, 'Die Höchstpunkte der leichteren Stufen werden aus der Note vorgeschlagen und lassen sich je Aufgabe ändern. Die Note bezieht sich immer auf die volle Punktzahl der schwersten Stufe.') : '');
   };
   autoL(); drawDiff(); draw();
   const textTa = h('textarea', { rows: 4, value: ex.text || '', oninput: e => { ex.text = e.target.value; } });
