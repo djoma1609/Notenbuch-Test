@@ -209,9 +209,8 @@ thead th.name { position: relative; z-index: 3; }
 .cn { display: none; }
 .scroll.nameup td.lead > .cn { display: block; position: absolute; z-index: 1; top: 4px; left: 8px; max-width: 230px; font-size: 12.5px; line-height: 15px; font-weight: 600; color: #3c3a35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; pointer-events: none; }
 .scroll.nameup th.name, .scroll.nameup td.name { position: relative; }
-.scroll.xwide td.fc { background-image: linear-gradient(rgba(14, 60, 53, .055), rgba(14, 60, 53, .055)); }
-.scroll.xwide thead th.fc { box-shadow: inset 0 -3px 0 rgba(14, 60, 53, .45); }
-.scroll.xwide.headfloat thead th.fc { box-shadow: inset 0 -3px 0 rgba(14, 60, 53, .45), 0 3px 6px -3px rgba(0, 0, 0, .18); }
+/* Auf Touch-Geräten schiebt nur das eigene Wischen (rastet spaltenweise ein), nicht das eingebaute Scrollen */
+@media (hover: none) and (pointer: coarse) { .scroll.nav { overflow-x: hidden; } }
 th .colbtn { border: none; background: transparent; padding: 3px 6px; font-weight: 600; display: block; width: 100%; border-radius: 8px; }
 th .colbtn:hover { background: var(--soft); }
 th .colbtn small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
@@ -2368,6 +2367,9 @@ function stickHeads() {
     const p = document.createElement('div');
     p.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:env(safe-area-inset-top);visibility:hidden;pointer-events:none';
     document.body.append(p); safeTop = p.offsetHeight; p.remove();
+    // iPhone/iPad im Browser: oben liegt eine unscharfe Glasfläche über der Seite, die Kopfzeile bleibt darunter
+    const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (ios && !(matchMedia("(display-mode: standalone)").matches || navigator.standalone)) safeTop += 72;
   }
   document.querySelectorAll('.scroll.nav').forEach(sc => {
     const t = sc.firstElementChild, head = t && t.tHead;
@@ -2400,22 +2402,22 @@ function tableNav(sc, key) {
   }
   const heads = () => [...t.tHead.rows[0].cells];
   const lefts = () => { const x0 = t.getBoundingClientRect().left; return heads().map(th => th.getBoundingClientRect().left - x0); };
-  let lead = -1, focus = -1;
+  let lead = -1;
   const setCol = (cls, i, old) => {
     if (i === old) return;
     for (const tr of rows) { if (tr.cells[old]) tr.cells[old].classList.remove(cls); if (tr.cells[i]) tr.cells[i].classList.add(cls); }
   };
+  // Name über der Note nur in der ersten sichtbaren Spalte und erst, wenn die erste Notenspalte ganz hinausgewandert ist
   const mark = () => {
     const up = sc.scrollLeft > 2, xw = sc.classList.contains('xwide');
     sc.classList.toggle('nameup', up); tableX[key] = sc.scrollLeft;
     const n = heads().length;
-    let l = -1, f = -1;
-    if (xw && n > 1) {
-      if (up) { const ls = lefts(); l = 1; while (l + 1 < n && ls[l + 1] <= sc.scrollLeft + 12) l++; f = Math.min(l + 1, n - 1); }
-      else f = 1;
+    let l = -1;
+    if (xw && up && n > 2) {
+      const ls = lefts();
+      if (sc.scrollLeft >= Math.min(ls[2], sc.scrollWidth - sc.clientWidth) - 12) { l = 2; while (l < n - 1 && ls[l] < sc.scrollLeft - 12) l++; }
     }
     setCol('lead', l, lead); lead = l;
-    setCol('fc', f, focus); focus = f;
   };
   sc._mark = mark;
   sc.addEventListener('scroll', mark, { passive: true });
@@ -2440,7 +2442,7 @@ function tableNav(sc, key) {
   const start = (src, x, y) => { stopGlide(); g = { src, x, y, l: sc.scrollLeft, dir: '', lx: x }; };
   const move = (x, y, ev) => {
     const dx = x - g.x, dy = y - g.y;
-    if (!g.dir) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; g.dir = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y'; }
+    if (!g.dir) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) { if (ev && ev.cancelable && Math.abs(dx) > Math.abs(dy)) ev.preventDefault(); return; } g.dir = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y'; }
     if (g.dir !== 'x') return;
     if (ev && ev.cancelable) ev.preventDefault();
     g.lx = x; sc.scrollLeft = g.l - dx;
