@@ -488,6 +488,8 @@ dialog.dlg::-webkit-scrollbar, .exleft::-webkit-scrollbar, .exright::-webkit-scr
 .exfull .extray, .exfull .exedtop { display: none; }
 .exfull.editing .exfullbar, .exfull.editing .exfullnav { display: none; }
 .exfull.editing .exlayer { display: none; }   /* beim Schreiben fangen die Anmerkungs-Griffe nichts ab */
+.exfull.editing.moving .exlayer { display: block; }   /* Hand: Anmerkungen verschieben und Größe ändern */
+.exfull.editing.moving .exfullpg { cursor: grab; }
 /* Das Vollbild ist ein eigenes Fenster über allem (sonst hängt es am Korrekturfenster und rutscht mit dessen Scrollstand) */
 dialog.exfulldlg { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--panel); overflow: hidden; }
 dialog.exfulldlg::backdrop { background: var(--panel); }
@@ -545,6 +547,8 @@ html, body, * { scrollbar-width: none; }   /* Bildlaufleisten nirgends zeigen �
 .exhit { position: absolute; pointer-events: auto; touch-action: none; cursor: grab; border-radius: 6px; border: 1.5px dashed transparent; }
 .exhit:hover { border-color: rgba(200, 16, 46, .35); }
 .exhit.sel { border-color: #c8102e; background: rgba(200, 16, 46, .06); }
+.exgrip { position: absolute; pointer-events: auto; touch-action: none; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #fff; border: 2px solid #c8102e; cursor: ew-resize; box-shadow: 0 1px 3px rgba(0,0,0,.25); z-index: 2; }
+@media (pointer: coarse) { .exgrip { width: 30px; height: 30px; margin: -15px 0 0 -15px; } }
 .extool { position: absolute; pointer-events: auto; display: flex; gap: 4px; transform: translate(6px, -100%); background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 3px; box-shadow: 0 2px 8px rgba(0,0,0,.18); z-index: 2; }
 .extool button { min-width: 36px; height: 36px; }
 .handgrid { display: grid; gap: 6px; }
@@ -4231,14 +4235,30 @@ function handText(ctx, text, x, y, size, seed, glyphs) {
   return x;
 }
 /* Punkte je Aufgabe, Summe und Note auf eine Seite setzen (Positionen als Anteil der Seite). */
+/* Breite eines Handschrift-Textes in Bildpunkten (zum Einpassen in die Seite). */
+let handMeasureCv = null;
+function handWidth(text, size, seed) {
+  handMeasureCv = handMeasureCv || document.createElement('canvas');
+  const c = handMeasureCv.getContext('2d'); c.save(); c.globalAlpha = 0; const w = handText(c, text, 0, size, size, seed); c.restore(); return w;
+}
+/* x so verschieben, dass ein Text der Breite w ganz auf der Seite bleibt (kleiner Rand). */
+const fitX = (x, w, W) => Math.max(W * 0.01, Math.min(x, W * 0.99 - w));
 function examStamp(cv, ex, d, pageKey, grade) {
   const ctx = cv.getContext('2d'), size = Math.max(28, cv.height * 0.03);
   ctx.setTransform(1, 0, 0, 1, 0, 0);   // scanDraw lässt die Drehung stehen
-  // Haken (richtig) und f (falsch) neben jeder Teilantwort; (x, y) = links auf der Grundlinie.
+  // Haken (richtig) und f (falsch) neben jeder Teilantwort; (x, y) = links auf der Grundlinie. z = Größe (1 = normal).
   const g = (S.settings.hand || {}).g || {}, hide = d.hide || {};   // ausgeblendete Anmerkungen bleiben gespeichert
   (hide.m ? [] : d.m || []).forEach((e, i) => {
     if (e.pg !== pageKey) return;
-    const x = e.x * cv.width, y = e.y * cv.height, s = size * 0.95;
+    const s = size * 0.95 * (e.z || 1), y = e.y * cv.height;
+    // Steht das f nicht direkt an der Stelle, markiert dort ein kurzer Strich den Fehler (sx, sy).
+    if (e.sx != null && (e.t === 'f' || e.t === 'ff' || e.t === 'q')) {
+      const ax = e.sx * cv.width, ay = e.sy * cv.height;
+      ctx.save(); ctx.strokeStyle = HAND_INK; ctx.lineWidth = Math.max(2, s * 0.06); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(ax - s * 0.12, ay + s * 0.12); ctx.lineTo(ax + s * 0.12, ay - s * 0.45); ctx.stroke(); ctx.restore();
+    }
+    const label = e.t === 'q' ? '?' : (e.t === 'f' || e.t === 'ff') ? e.t + (e.c ? '  ' + e.c : '') : '';
+    const x = fitX(e.x * cv.width, label ? handWidth(label, s, 70 + i) : s * 0.6, cv.width);
     // f = falsch, ff = Folgefehler; c = richtige Antwort, die daneben geschrieben wird (am Ausgangspunkt eines Folgefehlers)
     if (e.t === 'q') { handText(ctx, '?', x, y, s, 70 + i); return; }   // ? = unklar
     if (e.t === 'f' || e.t === 'ff') { const x2 = handText(ctx, e.t, x, y, s, 70 + i); if (e.c) handText(ctx, e.c, x2 + s * 0.3, y, s, 90 + i); return; }
@@ -4249,7 +4269,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
   ex.tasks.forEach((t, i) => {
     const pos = (d.pos || {})[t.id];
     if (hide.pts || !pos || pos.pg !== pageKey || d.p[t.id] == null) return;
-    handText(ctx, fmtP(d.p[t.id]) + '/' + fmtP(t.max), pos.x * cv.width, pos.y * cv.height + size * 0.3, size, i + 1);
+    const txt = fmtP(d.p[t.id]) + '/' + fmtP(t.max), s = size * (pos.z || 1);
+    handText(ctx, txt, fitX(pos.x * cv.width, handWidth(txt, s, i + 1), cv.width), pos.y * cv.height + s * 0.3, s, i + 1);
   });
   // Mit dem Stift frei geschrieben (Vollbild): Striche als Anteil der Seite.
   if (!hide.ink) (d.ink || []).forEach(k => {
@@ -4272,12 +4293,14 @@ function examStamp(cv, ex, d, pageKey, grade) {
     ctx.beginPath(); ctx.moveTo(x0, y + hh * 0.1 + wob(1) * 2);
     ctx.quadraticCurveTo((x0 + x1) / 2, y + hh * 0.16 + wob(2) * 3, x1, y + hh * 0.08 + wob(3) * 2);
     ctx.stroke(); ctx.restore();
-    if (e.c) handText(ctx, e.c, x0, y - hh * 0.98, Math.max(18, hh * 0.85), 50 + i);
+    if (e.c) { const s = Math.max(18, hh * 0.85) * (e.z || 1); handText(ctx, e.c, fitX(x0, handWidth(e.c, s, 50 + i), cv.width), y - hh * 0.98, s, 50 + i); }
   });
   const sp = (d.pos || {}).sum, sum = examSum(ex, d);
   if (sp && sp.pg === pageKey && sum != null) {
-    if (!hide.sum) handText(ctx, fmtP(sum) + '/' + fmtP(examMax(ex)) + ' P.', sp.x * cv.width, sp.y * cv.height, size * 1.1, 31);
-    if (grade && !hide.note) handText(ctx, 'Note ' + grade, sp.x * cv.width, sp.y * cv.height + size * (hide.sum ? 0 : 1.35), size * 1.25, 37);
+    const z = sp.z || 1, st = fmtP(sum) + '/' + fmtP(examMax(ex)) + ' P.', nt = 'Note ' + grade;
+    const w = Math.max(hide.sum ? 0 : handWidth(st, size * 1.1 * z, 31), grade && !hide.note ? handWidth(nt, size * 1.25 * z, 37) : 0), sx = fitX(sp.x * cv.width, w, cv.width);
+    if (!hide.sum) handText(ctx, st, sx, sp.y * cv.height, size * 1.1 * z, 31);
+    if (grade && !hide.note) handText(ctx, nt, sx, sp.y * cv.height + size * z * (hide.sum ? 0 : 1.35), size * 1.25 * z, 37);
   }
 }
 /* Bild einer Seite so laden, dass es sich weiterverarbeiten lässt (für KI und Teilen). */
@@ -4294,13 +4317,14 @@ const EXAM_SYSTEM = `Du hilfst einer Lehrkraft beim Korrigieren einer schriftlic
 - Lies die Handschrift sorgfältig, auch Durchgestrichenes und Randnotizen. Bewerte jede Aufgabe nach dem gedruckten Arbeitsauftrag und dem Erwartungshorizont. Punkte in Viertel- oder halben Schritten, nie mehr als die Höchstpunkte.
 - Rechenaufgaben: Zwischenschritte zählen. Gib Teilpunkte für jeden richtigen Schritt, auch wenn das Endergebnis falsch ist. Folgefehler: Wer mit einem falschen Zwischenergebnis richtig weiterrechnet, verliert nur beim ersten Fehler Punkte. Stehen im Erwartungshorizont Punkte je Schritt, halte dich genau daran.
 - Begründung je Aufgabe: ein kurzer Satz auf Deutsch – was richtig ist, was fehlt oder falsch ist. Fehlt die Aufgabe, schreib das.
+- Fehlt eine Aufgabe oder Teilaufgabe ganz (nichts hingeschrieben): 0 Punkte, genau EINE Markierung t = "f" mit „richtig“ = "Aufgabe fehlt" auf der freien Fläche darunter – keine Lösungen hinschreiben, keine weiteren Markierungen dazu.
 - „unsicher“ = true, wenn du eine Stelle nicht sicher lesen konntest oder die Bewertung zweifelhaft ist.
-- Ort je Aufgabe: seite (1, 2, …), y = Höhe, auf der die Lösung der Aufgabe beginnt (0 = oben, 1 = unten), x = freie Stelle am rechten Rand neben der Lösung für die Punktzahl (meist 0,8 bis 0,9). Ort der Summe: freie Stelle unter der letzten Lösung.
+- Ort je Aufgabe: seite (1, 2, …), y = Höhe, auf der die Lösung der Aufgabe beginnt (0 = oben, 1 = unten), x = freie Stelle am rechten Rand neben der Lösung für die Punktzahl (meist 0,8 bis 0,85, so dass z. B. „2,5/2,5“ noch ganz aufs Blatt passt). Alle Punktzahlen einer Seite stehen untereinander am rechten Rand und nie auf Schrift. Ort der Summe: freie Stelle unter der letzten Lösung.
 - Rückmeldung: zwei bis drei Sätze an den Schüler, freundlich und konkret, ohne Note und ohne Punktzahl.
 - Arbeitsauftrag wörtlich prüfen: Lies zu jeder Teilaufgabe (a, b, c …) den gedruckten Auftrag Wort für Wort und prüfe jede Vorgabe einzeln: geforderte Werkzeuge (z. B. „mit dem Zirkel“, „mit dem Lineal“ – freihand gezeichnete Kreise oder krumme Linien erfüllen das nicht), geforderte Bezeichnungen und Beschriftungen genau wie verlangt (z. B. „r“ statt des Wortes „Radius“, „M“ statt „Mittelpunkt“; ein Radius ist eine Strecke vom Mittelpunkt zur Kreislinie), geforderte Maße und Einheiten, geforderter Rechenweg („schriftlich“, „Rechnung aufschreiben“) und Darstellungsform. Jede nicht oder anders erfüllte Vorgabe kostet Punkte, bekommt ein eigenes „f“ an der Stelle und wird in der Begründung genannt. Nicht Verlangtes bringt keine Punkte.
 - Inhaltlich wohlwollend: Sinngemäß richtige Erklärungen in einfachen Worten bekommen volle Punkte, richtige Ansätze mit unklarer Begründung halbe. Kleine Schreib- oder Formfehler bei sonst erfüllter Vorgabe kosten höchstens 0,25 – eine nicht erfüllte Vorgabe des Auftrags ist aber kein kleiner Formfehler. Volle Punkte nur, wenn wirklich alle Vorgaben erfüllt sind.
 - Bewerte alle Aufgaben aus dem Erwartungshorizont. Stehen auf dem Blatt weitere Aufgaben, markiere sie trotzdem mit Haken und f.
-- Haken und f („markierungen“): für JEDE einzelne Teilantwort (jede Lücke, jede Zeile, jeder Rechenschritt, jede Vorgabe einer Zeichnung) ein Eintrag; jede Teilaufgabe bekommt mindestens einen. t = "r" richtig (Haken), "f" falsch, fehlend oder Vorgabe nicht erfüllt, "ff" Folgefehler (mit falschem Zwischenergebnis richtig weitergerechnet), "q" nur wenn die Stelle unleserlich oder eine Erklärung bloß ungenau ist. Wo Punkte abgezogen werden, steht mindestens ein "f" (oder "ff"/"q"). Am ersten Fehler einer Folgefehler-Kette in „richtig“ die richtige Antwort, sonst „richtig“ leer. x/y = freie Stelle direkt rechts hinter der Antwort, y auf der Grundlinie der Antwort.
+- Haken und f („markierungen“): für JEDE einzelne Teilantwort (jede Lücke, jede Zeile, jeder Rechenschritt, jede Vorgabe einer Zeichnung) ein Eintrag; jede Teilaufgabe bekommt mindestens einen. t = "r" richtig (Haken), "f" falsch, fehlend oder Vorgabe nicht erfüllt, "ff" Folgefehler (mit falschem Zwischenergebnis richtig weitergerechnet), "q" nur wenn die Stelle unleserlich oder eine Erklärung bloß ungenau ist. Wo Punkte abgezogen werden, steht mindestens ein "f" (oder "ff"/"q"). Bei "f" in „richtig“ kurz die richtige Antwort oder was fehlt (höchstens etwa 30 Zeichen, z. B. "doppelt", "mit dem Zirkel zeichnen"), bei "ff" am ersten Fehler der Kette die richtige Antwort, sonst „richtig“ leer. x/y = linker Anfang des Eintrags auf seiner Grundlinie, auf FREIER Fläche nahe der Antwort (rechts daneben oder in der Zeile darüber): nie auf Schrift des Schülers, nie auf gedrucktem Text, nie über einem anderen Eintrag, ganz innerhalb der Seite und nicht in der Spalte der Punktzahlen am rechten Rand. stelle_x/stelle_y = genaue Stelle des Fehlers in der Schülerantwort, wenn der Eintrag nicht direkt daneben steht (dort setzt das Pultbuch einen kurzen roten Strich), sonst beide -1.
 - Rechtschreibung: jedes sicher falsch geschriebene Wort der Schülerantworten (nicht den gedruckten Text) mit x = linker Anfang des Wortes, y = Grundlinie, w = Breite des Wortes, h = Höhe der Kleinbuchstaben samt Oberlängen, „falsch“ wie geschrieben, „richtig“ als ganzes Wort. Auch Groß-/Kleinschreibung, fehlende Buchstaben, ss/ß, Getrennt-/Zusammenschreibung. Unleserliche Wörter weglassen. Rechtschreibung ändert die Punkte nicht, außer der Erwartungshorizont sagt es.
 - Differenzierte Arbeit (wenn Stufen genannt sind): je Aufgabe erkennen, welche Stufe bearbeitet wurde, und in „stufe“ die Nummer ab 0 (leichteste) angeben, sonst -1. Punkte höchstens bis zur Höchstzahl dieser Stufe; sind mehrere bearbeitet, die bessere werten und das in der Begründung sagen.
 - Alle Orte als Anteil der aufrechten Seite (0 bis 1), seite = Seite der Schülerarbeit ab 1. Lies die Stellen genau am Bild ab.
@@ -4312,8 +4336,8 @@ const EXAM_SCHEMA = {
     aufgaben: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['aufgabe', 'punkte', 'begruendung', 'unsicher', 'ort', 'stufe'],
       properties: { aufgabe: { type: 'string' }, punkte: { type: 'number' }, begruendung: { type: 'string' }, unsicher: { type: 'boolean' }, ort: EXAM_PLACE, stufe: { type: 'integer' } } } },
     summe_ort: EXAM_PLACE, rueckmeldung: { type: 'string' },
-    markierungen: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['seite', 'x', 'y', 't', 'richtig'],
-      properties: { seite: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' }, t: { type: 'string', enum: ['r', 'f', 'ff', 'q'] }, richtig: { type: 'string' } } } },
+    markierungen: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['seite', 'x', 'y', 't', 'richtig', 'stelle_x', 'stelle_y'],
+      properties: { seite: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' }, t: { type: 'string', enum: ['r', 'f', 'ff', 'q'] }, richtig: { type: 'string' }, stelle_x: { type: 'number' }, stelle_y: { type: 'number' } } } },
     rechtschreibung: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['seite', 'x', 'y', 'w', 'h', 'falsch', 'richtig'],
       properties: { seite: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' }, falsch: { type: 'string' }, richtig: { type: 'string' } } } }
   }
@@ -4549,10 +4573,42 @@ function examFromKI(ex, pages, obj) {
   }
   const sp = place(obj.summe_ort); if (sp) k.pos.sum = sp;
   // Haken / f / ff / ? je Teilantwort und Rechtschreibung – wie bei der Korrektur am Laptop
-  k.m = (obj.markierungen || []).map(e => { const q = place(e); return q && Object.assign({ pg: q.pg, x: q.x, y: q.y, t: ['f', 'ff', 'q'].includes(e.t) ? e.t : 'r' },
-    e.richtig ? { c: String(e.richtig) } : {}); }).filter(Boolean);
+  k.m = (obj.markierungen || []).map(e => { const q = place(e); if (!q) return null;
+    const sx = +e.stelle_x, sy = +e.stelle_y, far = sx >= 0 && sy >= 0 && sx <= 1 && sy <= 1 && Math.hypot(sx - q.x, (sy - q.y) * 1.41) > 0.03;
+    return Object.assign({ pg: q.pg, x: q.x, y: q.y, t: ['f', 'ff', 'q'].includes(e.t) ? e.t : 'r' },
+      e.richtig ? { c: String(e.richtig).slice(0, 60) } : {}, far && e.t !== 'r' ? { sx: +sx.toFixed(4), sy: +sy.toFixed(4) } : {}); }).filter(Boolean);
   k.r = (obj.rechtschreibung || []).filter(e => e.falsch && e.richtig && e.falsch !== e.richtig).map(e => { const q = place(e); return q && { id: uid(), pg: q.pg, x: q.x, y: q.y,
     w: Math.max(0.01, Math.min(0.9, +e.w || 0.12)), h: Math.max(0.005, Math.min(0.1, +e.h || 0.02)), f: String(e.falsch), c: String(e.richtig) }; }).filter(Boolean);
+  examTidy(ex, k);
+  return k;
+}
+/* Anmerkungen eines KI-Vorschlags so legen, dass alles auf dem Blatt bleibt und sich nichts überlagert (Wunsch der Lehrkraft,
+   06.12.2026). Rechnet ungefähr mit einer A4-Seite: Schrifthöhe 3 % der Seitenhöhe, ein Zeichen etwa eine halbe Schrifthöhe breit.
+   Rückt ein f von seiner Stelle weg, markiert dort ein kurzer Strich den Fehler (sx, sy). */
+function examTidy(ex, k) {
+  const sf = 0.03, hw = sf * 1.414, cw = hw * 0.52, gap = 0.006, boxes = [];
+  const hit = (a, b) => a.pg === b.pg && a.x0 < b.x1 + gap && b.x0 < a.x1 + gap && a.y0 < b.y1 + gap && b.y0 < a.y1 + gap;
+  const free = b => b.x0 >= 0.01 && b.x1 <= 0.99 && b.y0 >= 0.005 && b.y1 <= 0.995 && !boxes.some(o => hit(b, o));
+  const fit = (o, w) => { o.x = Math.max(0.015, Math.min(o.x, 0.985 - w)); };
+  // Box zu einer Stelle: dx/dy verschieben (in Anteilen), up/dn = Höhe über bzw. unter der Grundlinie
+  const mk = (o, w, up, dn) => (dx, dy) => ({ pg: o.pg, x0: o.x + dx, x1: o.x + dx + w, y0: o.y + dy - up, y1: o.y + dy + dn });
+  const put = (o, w, up, dn, mark) => {
+    fit(o, w);
+    const box = mk(o, w, up, dn), h = up + dn + gap;
+    const tries = [[0, 0], [0, -h]];   // zuerst an der Stelle, dann eine Zeile darüber
+    for (const b of boxes) if (b.pg === o.pg) tries.push([b.x0 - gap - w - o.x, 0]);   // links vor den Nachbarn
+    for (let s = 1; s <= 4; s++) tries.push([0, h * s], [0, -h * (s + 1)]);   // darunter, weiter darüber
+    let best = tries.find(([dx, dy]) => free(box(dx, dy)));
+    if (!best) best = [0, 0];
+    const [dx, dy] = best;
+    if ((dx || dy) && mark && mark.t !== 'r' && mark.sx == null) { mark.sx = +o.x.toFixed(4); mark.sy = +o.y.toFixed(4); }
+    o.x = +(o.x + dx).toFixed(4); o.y = +(o.y + dy).toFixed(4);
+    boxes.push(box(dx, dy));
+  };
+  // zuerst die Punktzahlen am rechten Rand, dann Summe und Note, zuletzt Haken und f
+  ex.tasks.forEach(t => { const ps = k.pos[t.id]; if (ps && k.p[t.id] != null) put(ps, (fmtP(k.p[t.id]) + '/' + fmtP(t.max)).length * cw, sf * 0.45, sf * 0.75); });
+  if (k.pos.sum) put(k.pos.sum, 10 * cw * 1.2, sf, sf * 2);
+  for (const e of k.m || []) put(e, e.t === 'r' ? hw * 0.7 : (e.t.length + (e.c ? 2 + e.c.length : 0)) * cw, sf * 0.95, sf * 0.25, e);
   return k;
 }
 
@@ -4747,22 +4803,35 @@ function examDialog(cls, tab, st, col) {
   let sel = null;   // ausgewählte Anmerkung (Objekt aus d.r / d.m oder 'pos:<id>')
   const fromK = id => ((k && k.r) || []).some(x => x.id === id);
   const itemsOn = (pk, cv) => {
-    const hd = d.hide || {}, sf = Math.max(28, cv.height * 0.03) / cv.height, hw = sf * cv.height / cv.width, out = [];
-    if (!hd.r) d.r.forEach(e => { if (e.pg === pk) out.push({ ref: e, x: e.x, y: e.y - (e.h || 0.02) * 2.6, w: Math.max(e.w || 0.12, hw * 2), h: (e.h || 0.02) * 3.1,
+    const hd = d.hide || {}, size = Math.max(28, cv.height * 0.03), sf = size / cv.height, hw = sf * cv.height / cv.width, out = [], W = cv.width || 1;
+    // Größe ändern (Wunsch der Lehrkraft, 06.12.2026): z = Faktor der Schriftgröße, an den Seiten im festen Verhältnis ziehen
+    const zoomer = o => f => { o.z = Math.max(0.5, Math.min(3, Math.round((o.z || 1) * f * 100) / 100)); if (o.z === 1) delete o.z; };
+    // Kästchen genau dort, wo gezeichnet wird (auch an den Rand geschoben)
+    const fx = (x, wpx) => fitX(x * W, wpx, W) / W;
+    if (!hd.r) d.r.forEach((e, i) => { if (e.pg === pk) { const z = e.z || 1; out.push({ ref: e, x: e.x, y: e.y - (e.h || 0.02) * (1.6 + z), w: Math.max(e.w || 0.12, e.c ? handWidth(e.c, Math.max(18, (e.h || 0.02) * cv.height * 0.85) * z, 50 + i) / W : 0, hw * 2), h: (e.h || 0.02) * (2.1 + z),
+      scale: e.c ? zoomer(e) : null,
       move: (dx, dy) => { e.x += dx; e.y += dy; e.moved = true; },
       edit: async () => { const v = await askText('Berichtigung', 'Richtige Schreibweise (wird darübergeschrieben)', e.c, 'Übernehmen'); if (v == null) return; e.c = v.trim(); e.edit = true; },
-      del: () => { d.r = d.r.filter(x => x !== e); if (fromK(e.id)) d.rx.push(e.id); } }); });
-    if (!hd.m) d.m.forEach(e => { if (e.pg === pk) out.push({ ref: e, x: e.x - hw * 0.2, y: e.y - sf * 0.95, w: hw * (1.3 + (e.c ? 0.5 * e.c.length + 0.3 : 0)), h: sf * 1.2,
-      move: (dx, dy) => { e.x += dx; e.y += dy; },
+      del: () => { d.r = d.r.filter(x => x !== e); if (fromK(e.id)) d.rx.push(e.id); } }); } });
+    if (!hd.m) d.m.forEach((e, i) => { if (e.pg === pk) {
+      const z = e.z || 1, s = size * 0.95 * z, label = e.t === 'q' ? '?' : (e.t === 'f' || e.t === 'ff') ? e.t + (e.c ? '  ' + e.c : '') : '';
+      const wpx = Math.max(s * 0.7, label ? handWidth(label, s, 70 + i) : s * 0.6), x = fx(e.x, wpx);
+      out.push({ ref: e, x: x - hw * 0.15 * z, y: e.y - sf * 0.95 * z, w: wpx / W + hw * 0.3 * z, h: sf * 1.2 * z, scale: zoomer(e),
+      move: (() => { let f = 0; return (dx, dy) => { if (!f++) e.x = x; e.x += dx; e.y += dy; }; })(),
       edit: () => { e.t = e.t === 'r' ? 'f' : e.t === 'f' ? 'ff' : e.t === 'ff' ? 'q' : 'r'; if (e.t === 'r' || e.t === 'q') delete e.c; },   // ✓ → f → ff → ? → ✓
-      del: () => { d.m = d.m.filter(x => x !== e); } }); });
-    if (!hd.pts) ex.tasks.forEach(t => { const ps = d.pos[t.id]; if (ps && ps.pg === pk && d.p[t.id] != null) out.push({ ref: 'pos:' + t.id, x: ps.x, y: ps.y - sf * 0.45, w: hw * 2.4, h: sf * 1.2,
-      move: (dx, dy) => { ps.x += dx; ps.y += dy; },
+      del: () => { d.m = d.m.filter(x => x !== e); } }); } });
+    if (!hd.pts) ex.tasks.forEach((t, i) => { const ps = d.pos[t.id]; if (ps && ps.pg === pk && d.p[t.id] != null) {
+      const z = ps.z || 1, wpx = handWidth(fmtP(d.p[t.id]) + '/' + fmtP(t.max), size * z, i + 1), x = fx(ps.x, wpx);
+      out.push({ ref: 'pos:' + t.id, x, y: ps.y - sf * 0.45 * z, w: wpx / W + hw * 0.1, h: sf * 1.2 * z, scale: zoomer(ps),
+      move: (() => { let f = 0; return (dx, dy) => { if (!f++) ps.x = x; ps.x += dx; ps.y += dy; }; })(),
       edit: async () => { const v = await askText('Punkte – ' + t.name, 'Punkte (höchstens ' + fmtP(maxOf(t)) + ')', fmtP(d.p[t.id]), 'Übernehmen'); const n = v == null ? null : numP(v); if (n != null && n >= 0 && n <= maxOf(t)) d.p[t.id] = n; },
-      del: () => { delete d.pos[t.id]; } }); });
+      del: () => { delete d.pos[t.id]; } }); } });
     const sp = d.pos.sum;
-    if (sp && sp.pg === pk && (!hd.sum || !hd.note) && examSum(ex, d) != null) out.push({ ref: 'pos:sum', x: sp.x, y: sp.y - sf, w: hw * 4.2, h: sf * 2.8,
-      move: (dx, dy) => { sp.x += dx; sp.y += dy; }, del: () => { delete d.pos.sum; } });
+    if (sp && sp.pg === pk && (!hd.sum || !hd.note) && examSum(ex, d) != null) {
+      const z = sp.z || 1, wpx = Math.max(hw * 4 * W * z, handWidth(fmtP(examSum(ex, d)) + '/' + fmtP(examMax(ex)) + ' P.', size * 1.1 * z, 31)), x = fx(sp.x, wpx);
+      out.push({ ref: 'pos:sum', x, y: sp.y - sf * z, w: wpx / W, h: sf * 2.8 * z, scale: zoomer(sp),
+        move: (() => { let f = 0; return (dx, dy) => { if (!f++) sp.x = x; sp.x += dx; sp.y += dy; }; })(), del: () => { delete d.pos.sum; } });
+    }
     return out;
   };
   const changed = () => { store(); drawTasks(); drawSpell(); drawMarks(); refresh(); };
@@ -4813,7 +4882,26 @@ function examDialog(cls, tab, st, col) {
           it.edit ? h('button', { type: 'button', title: 'Ändern', onclick: async e => { e.stopPropagation(); await it.edit(); changed(); } }, '✎') : null,
           iconBtn('trash', 'Entfernen', () => { it.del(); sel = null; changed(); }));
         tool.addEventListener('pointerdown', e => e.stopPropagation());
-        return [box, tool];
+        // Griffe links und rechts: ziehen = Schrift im festen Verhältnis größer oder kleiner
+        const grips = it.scale ? [-1, 1].map(side => {
+          const gp = h('div', { class: 'exgrip', title: 'Ziehen: größer oder kleiner', 'aria-label': 'Größe ändern',
+            style: 'left:' + pct(side < 0 ? it.x : it.x + it.w) + ';top:' + pct(it.y + it.h / 2) });
+          gp.addEventListener('pointerdown', ev => {
+            ev.preventDefault(); ev.stopPropagation();
+            try { gp.setPointerCapture(ev.pointerId); } catch (x) {}
+            const b = cv.getBoundingClientRect(), w0 = Math.max(8, it.w * b.width), sx = ev.clientX; let f = 1;
+            dragging = true;
+            const mv = e2 => {
+              const nf = Math.max(0.3, (w0 + side * (e2.clientX - sx)) / w0);
+              it.scale(nf / f); f = nf;
+              if (!raf) raf = requestAnimationFrame(() => { raf = 0; paintOnly(); });
+            };
+            const up = () => { gp.removeEventListener('pointermove', mv); gp.removeEventListener('pointerup', up); gp.removeEventListener('pointercancel', up); dragging = false; changed(); };
+            gp.addEventListener('pointermove', mv); gp.addEventListener('pointerup', up); gp.addEventListener('pointercancel', up);
+          });
+          return gp;
+        }) : [];
+        return [box, tool, ...grips];
       }));
     };
   };
@@ -4855,14 +4943,17 @@ function examDialog(cls, tab, st, col) {
     const inkPop = h('div', { class: 'exinkpop', hidden: true }, INKS.map(([c, lab]) => h('button', { type: 'button', class: 'exink', title: lab, 'aria-label': 'Farbe ' + lab, style: 'background:' + c,
       onclick: () => { if (mode === 'marker') markInk = c; else ink = c; inkPop.hidden = true; drawTools(); } })));
     inkDot.onclick = () => { inkPop.hidden = !inkPop.hidden; };
-    const fingerB = h('button', { type: 'button', class: 'exfinger', onclick: () => { fingerDraws = !fingerDraws; lsSet('nb-finger', fingerDraws ? '1' : '0'); drawTools(); } });
+    // Hand (Wunsch der Lehrkraft, 06.12.2026): Verschieben – Anmerkungen ziehen, an den runden Griffen größer/kleiner machen,
+    // mit Maus oder Finger das Blatt schieben. Nichts wird geschrieben. Ein Stift unten schaltet wieder aufs Schreiben.
+    let moving = false;
+    const fingerB = h('button', { type: 'button', class: 'exfinger', onclick: () => { moving = !moving; box.classList.toggle('moving', moving); sel = null; drawTools(); fc.paint(); } });
     const drawTools = () => {
-      toolBtns.forEach((b, i) => { const m = TOOLS[i][0]; b.innerHTML = toolSvg(m, m === 'marker' ? markInk : ink); b.classList.toggle('on', m === mode); });
+      toolBtns.forEach((b, i) => { const m = TOOLS[i][0]; b.innerHTML = toolSvg(m, m === 'marker' ? markInk : ink); b.classList.toggle('on', !moving && m === mode); });
       inkDot.style.background = mode === 'marker' ? markInk : ink;
-      fingerB.textContent = '✋'; fingerB.title = fingerDraws ? 'Finger schreibt (antippen: Finger verschiebt)' : 'Finger verschiebt (antippen: Finger schreibt)';
-      fingerB.classList.toggle('on', fingerDraws);
+      fingerB.textContent = '✋'; fingerB.title = moving ? 'Verschieben ist an: Anmerkungen ziehen, Größe an den Griffen ändern (Stift antippen: wieder schreiben)' : 'Verschieben: Anmerkungen ziehen und Größe ändern';
+      fingerB.classList.toggle('on', moving); fingerB.setAttribute('aria-pressed', moving ? 'true' : 'false');
     };
-    const setMode = m => { mode = m; inkPop.hidden = true; drawTools(); };
+    const setMode = m => { mode = m; inkPop.hidden = true; if (moving) { moving = false; box.classList.remove('moving'); sel = null; fc.paint(); } drawTools(); };
     const tray = h('div', { class: 'extray' }, inkPop, h('div', { class: 'extrayrow' }, ...toolBtns, inkDot, fingerB));
     drawTools();
     const fu = iconBtn('undo', 'Letzte Änderung rückgängig', () => { undo(); fc.paint(); });
@@ -4871,7 +4962,7 @@ function examDialog(cls, tab, st, col) {
     // Haken = fertig (alles bleibt gespeichert), X = die Änderungen dieser Bearbeitung verwerfen.
     let editing = false, editStart = 0;
     const setEditing = on => {
-      editing = on; box.classList.toggle('editing', on); inkPop.hidden = true; cur = null; sw = null;
+      editing = on; box.classList.toggle('editing', on); inkPop.hidden = true; cur = null; sw = null; if (!on && moving) { moving = false; box.classList.remove('moving'); drawTools(); }
       if (on) editStart = hist.length;
       sel = null; fc.paint(); setTimeout(pin, 50);
     };
@@ -4947,7 +5038,7 @@ function examDialog(cls, tab, st, col) {
       cur = null; paintOnly();
     };
     scroller.addEventListener('touchstart', e => {
-      if (e.target.closest('.exhit, .extool')) { sw = null; return; }   // Anmerkung ziehen bzw. ✎/Löschen
+      if (e.target.closest('.exhit, .extool, .exgrip')) { sw = null; return; }   // Anmerkung ziehen bzw. ✎/Löschen
       e.preventDefault();
       if (isPen(e)) { sw = null; pinch = null; return; }
       if (e.touches.length === 2) {   // zwei Finger: vergrößern / verkleinern und verschieben
@@ -4956,12 +5047,12 @@ function examDialog(cls, tab, st, col) {
         pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, z, cx: (a.clientX + b.clientX) / 2, cy: (a.clientY + b.clientY) / 2, sl: scroller.scrollLeft, st: scroller.scrollTop };
         return;
       }
-      if (e.touches.length !== 1 || (editing && fingerDraws)) { sw = null; return; }   // schreibt der Finger, kümmern sich die Stift-Ereignisse darum
+      if (e.touches.length !== 1 || (editing && fingerDraws && !moving)) { sw = null; return; }   // schreibt der Finger, kümmern sich die Stift-Ereignisse darum
       pinch = null;
       sw = [e.touches[0].clientX, e.touches[0].clientY]; sx0 = sw[0]; sy0 = sw[1]; st0 = scroller.scrollTop; sl0 = scroller.scrollLeft;
     }, { passive: false });
     scroller.addEventListener('touchmove', e => {
-      if (e.target.closest('.exhit, .extool')) return;
+      if (e.target.closest('.exhit, .extool, .exgrip')) return;
       e.preventDefault();
       if (isPen(e)) return;
       if (pinch && e.touches.length === 2) {
@@ -4978,7 +5069,7 @@ function examDialog(cls, tab, st, col) {
     }, { passive: false });
     box.addEventListener('touchmove', e => { if (!e.target.closest('.exfullpg')) e.preventDefault(); }, { passive: false });
     scroller.addEventListener('touchend', e => {
-      if (e.touches.length < 2 && pinch) { pinch = null; if (e.touches.length === 1 && !(editing && fingerDraws)) { sw = [e.touches[0].clientX, e.touches[0].clientY]; sx0 = sw[0]; sy0 = sw[1]; st0 = scroller.scrollTop; sl0 = scroller.scrollLeft; } return; }
+      if (e.touches.length < 2 && pinch) { pinch = null; if (e.touches.length === 1 && !(editing && fingerDraws && !moving)) { sw = [e.touches[0].clientX, e.touches[0].clientY]; sx0 = sw[0]; sy0 = sw[1]; st0 = scroller.scrollTop; sl0 = scroller.scrollLeft; } return; }
       if (!sw || !e.changedTouches.length || z > 1.01 || editing) { sw = null; return; }   // vergrößert oder beim Bearbeiten: kein Blättern
       const dx = e.changedTouches[0].clientX - sw[0], dy = e.changedTouches[0].clientY - sw[1]; sw = null;
       if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) show(idx + (dx < 0 ? 1 : -1));
@@ -4992,6 +5083,14 @@ function examDialog(cls, tab, st, col) {
     fc.addEventListener('pointerdown', e => {
       const touch = e.pointerType === 'touch';
       if (!editing) return;   // geschrieben wird nur im Bearbeiten-Modus (Stiftsymbol)
+      if (moving) {   // Hand: mit der Maus das Blatt schieben, sonst nichts
+        if (e.pointerType !== 'mouse') return;
+        e.preventDefault(); const x0 = e.clientX, y0 = e.clientY, l0 = scroller.scrollLeft, t0 = scroller.scrollTop;
+        if (sel) { sel = null; drawHits(); }
+        const mv = e2 => { scroller.scrollLeft = l0 - (e2.clientX - x0); scroller.scrollTop = t0 - (e2.clientY - y0); };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); return;
+      }
       if (touch && (!fingerDraws || penNear() || !e.isPrimary || pinch)) return;   // Finger schreibt nur, wenn eingeschaltet
       e.preventDefault(); try { fc.setPointerCapture(e.pointerId); } catch (x) {}
       inkPop.hidden = true;
@@ -6191,6 +6290,7 @@ async function importCorrection(j, progress) {
       // Rechtschreibfehler: { seite, x, y (Anfang des Wortes auf der Grundlinie), w, h, falsch, richtig }
       k.r = (s.k.r || []).map(e => { const q = place(e); return q && { id: uid(), pg: q.pg, x: q.x, y: q.y,
         w: Math.max(0.01, Math.min(0.9, +e.w || 0.12)), h: Math.max(0.005, Math.min(0.1, +e.h || 0.02)), f: String(e.falsch || ''), c: String(e.richtig || '') }; }).filter(Boolean);
+      examTidy(col.exam, k);
       setCell(tab, st.id, col.id + ':k', k);
     }
     save();
