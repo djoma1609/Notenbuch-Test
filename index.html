@@ -5369,12 +5369,32 @@ const MK_FINAL_SCHEMA = {
   properties: { text: { type: 'string' }, aufgaben: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'punkte', 'lmax', 'erwartung'],
     properties: { name: { type: 'string' }, punkte: { type: 'number' }, lmax: { type: 'array', items: { type: 'number' } }, erwartung: { type: 'string' } } } } }
 };
+/* Aufgaben und Zeichnungen zusammen ergeben für den KI-Dienst einen zu großen Bauplan („compiled grammar is too large“,
+   getestet 06.12.2026). Darum steht jede Zeichnung als JSON-Text in „bilder“; das Pultbuch liest und ergänzt sie selbst. */
+const MK_SCHEMA_KI = (() => { const s = JSON.parse(JSON.stringify(MK_SCHEMA)); s.properties.bilder = { type: 'array', items: { type: 'string' } }; return s; })();
+const MK_BILD_HINT = '\n\nForm von „bilder“: Jedes Element ist EIN JSON-Objekt als Text (ohne ```), genau nach diesem JSON-Schema mit allen Feldern:\n' + JSON.stringify(MK_BILD);
+const MK_BILD_LEER = { aufgabe: 0, stufe: -1, wo: 'loesung', art: 'koordinaten', titel: '', zahlen: true, cm: 0.5, x: [], y: [], schritt: [], achsen: [], punkte: [], linien: [], vielecke: [], kurven: [], werte: [] };
+function mkBilderLesen(spec) {
+  if (!spec || !Array.isArray(spec.bilder)) return spec;
+  spec.bilder = spec.bilder.map(b => {
+    let o = b;
+    if (typeof b === 'string') { const i = b.indexOf('{'), j = b.lastIndexOf('}'); try { o = JSON.parse(b.slice(i, j + 1)); } catch (e) { return null; } }
+    if (!o || typeof o !== 'object') return null;
+    for (const k in MK_BILD_LEER) if (o[k] === undefined || o[k] === null) o[k] = JSON.parse(JSON.stringify(MK_BILD_LEER[k]));
+    for (const k of ['wo', 'art']) o[k] = String(o[k]).toLowerCase();
+    return o;
+  }).filter(Boolean);
+  return spec;
+}
 async function mkKIJson(system, schema, content) {
   const key = (kiConf().key || '').trim();
   if (!key) throw new Error('Dafür in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.');
-  const msg = await kiPost({ model: 'claude-opus-5-5', max_tokens: 16000, fallbacks: 'default', system,
-    output_config: { effort: 'medium', format: { type: 'json_schema', schema } }, messages: [{ role: 'user', content }] }, key, 420000);
-  try { return JSON.parse((msg.content || []).find(b => b.type === 'text').text); } catch (e) { throw new Error('Die Antwort der KI war unvollständig. Bitte noch einmal.'); }
+  const mk = schema === MK_SCHEMA;
+  const msg = await kiPost({ model: 'claude-opus-5-5', max_tokens: 16000, fallbacks: 'default', system: mk ? system + MK_BILD_HINT : system,
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: mk ? MK_SCHEMA_KI : schema } }, messages: [{ role: 'user', content }] }, key, 420000);
+  let o;
+  try { o = JSON.parse((msg.content || []).find(b => b.type === 'text').text); } catch (e) { throw new Error('Die Antwort der KI war unvollständig. Bitte noch einmal.'); }
+  return mk ? mkBilderLesen(o) : o;
 }
 async function mkPut(col, name, body, type) {
   const r = await fetch(MK_ROOT + encodeURIComponent(col.id) + '/' + name.split('/').map(encodeURIComponent).join('/') + ':/content', { method: 'PUT',
