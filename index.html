@@ -1406,7 +1406,7 @@ function renderDrawer() {
     ...act('Einrichtung', () => { toggleDrawer(false); setTimeout(intro, 250); }),
     ...act('Rundgang', () => { toggleDrawer(false); setTimeout(tour, 250); }),
     ...act('Meine Schule', schuleDialog),
-    ...(IS_KOLLEGEN ? act('KI-Zugangscode', kiCodeDialog) : []),
+    ...(IS_KOLLEGEN ? act('Korrifix-Zugangscode', kiCodeDialog) : []),
     ...act('Name in der Begrüßung', editName),
     // Schriftprobe für Punkte, Haken und Berichtigungen: in einer eigenen, großen Ansicht statt in der schmalen Leiste
     h('button', { type: 'button', class: 'row', onclick: () => { toggleDrawer(false); handDialog(); } }, 'Meine Handschrift'),
@@ -1543,7 +1543,7 @@ async function intro() {
         : 'Auf iPad und Handy legst du es stattdessen auf den Home-Bildschirm. Wie das geht, steht dort an dieser Stelle.')] }),
     IS_KOLLEGEN ? () => {
       const kc = h('input', { type: 'text', value: kiConf().key || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-      return { t: 'KI freischalten', el: [h('p', {}, 'Mit einer KI können Überprüfungen vorbereitet und korrigiert sowie Noten aus freien Sätzen eingetragen werden. Sie macht nur Vorschläge, du entscheidest. Der Code ist in deiner Einladung enthalten.'), field('KI-Zugangscode', kc)],
+      return { t: 'KI freischalten', el: [h('p', {}, 'Mit einer KI können Überprüfungen vorbereitet und korrigiert sowie Noten aus freien Sätzen eingetragen werden. Sie macht nur Vorschläge, du entscheidest. Der Code ist in deiner Einladung enthalten.'), field('Korrifix-Zugangscode', kc)],
         save: () => { const v = kc.value.trim(); if (v !== (kiConf().key || '')) { try { localStorage.setItem(KI_KEY, JSON.stringify(Object.assign({}, kiConf(), { on: !!v, key: v }))); } catch (e) {} } } };
     } : null,
     () => {   // Eigene Schrift ist freiwillig; fehlende Zeichen setzt handText in einer Ersatzschrift.
@@ -1632,11 +1632,11 @@ async function tour() {
     show();
   });
 }
-/* KI-Zugangscode der Kollegen-Seite: liegt wie der Schlüssel nur auf diesem Gerät (kiConf). */
+/* Korrifix-Zugangscode der Kollegen-Seite: liegt wie der Schlüssel nur auf diesem Gerät (kiConf). */
 async function kiCodeDialog() {
   const conf = kiConf();
   const inp = h('input', { type: 'text', value: conf.key || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-  const r = await dlg('KI-Zugangscode', h('div', {}, field('Code aus der Einladung', inp),
+  const r = await dlg('Korrifix-Zugangscode', h('div', {}, field('Code aus der Einladung', inp),
     h('p', { class: 'hint' }, 'Der Code bleibt nur auf diesem Gerät.')), [
     { label: 'Abbrechen', value: null },
     { label: 'Übernehmen', primary: true, fn: () => ({ key: inp.value.trim() }) }
@@ -1952,7 +1952,7 @@ async function kiPost(body, key, ms) {
   const status = msg._status || res.status;
   if (status < 200 || status > 299) {
     const t = (msg.error || {}).message || '';
-    throw new Error(status === 401 ? (IS_KOLLEGEN ? 'Der KI-Zugangscode stimmt nicht.' : 'Der Zugangsschlüssel stimmt nicht.') :
+    throw new Error(status === 401 ? (IS_KOLLEGEN ? 'Der Korrifix-Zugangscode stimmt nicht.' : 'Der Zugangsschlüssel stimmt nicht.') :
       status === 429 ? 'Zu viele Anfragen – bitte kurz warten.' :
       status === 402 || /credit/i.test(t) ? (IS_KOLLEGEN ? 'Das KI-Guthaben für den Test ist aufgebraucht. Bitte der Lehrkraft Bescheid geben, die dich eingeladen hat.' : 'Das Guthaben beim KI-Anbieter ist aufgebraucht.') :
       'Die KI meldet einen Fehler: ' + (t || status));
@@ -2184,7 +2184,7 @@ function quickPanel(cls, tab) {
   tools.append(kiBtn, msg);
   const kiBox = h('details', { class: 'kibox' }, h('summary', {}, 'KI-Hilfe (Zusatz)'),
     h('label', { class: 'switchrow' }, h('span', {}, 'KI-Hilfe auf diesem Gerät', h('small', {}, 'Versteht freiere Sätze und beantwortet Fragen zu diesem Fach')), kiOn),
-    field(IS_KOLLEGEN ? 'KI-Zugangscode (aus der Einladung, bleibt nur auf diesem Gerät)' : 'Zugangsschlüssel (bleibt nur auf diesem Gerät)', kiKey),
+    field(IS_KOLLEGEN ? 'Korrifix-Zugangscode (aus der Einladung, bleibt nur auf diesem Gerät)' : 'Zugangsschlüssel (bleibt nur auf diesem Gerät)', kiKey),
     h('p', { class: 'hint' }, 'Gesendet werden: Klasse, Fach, Leistungen, Noten und Ihr Satz – Schülernamen werden vorher durch Kürzel (S1, S2 …) ersetzt. Ein falsch verstandener Name kann im Satz unverändert mitgehen. Kosten fallen beim KI-Anbieter an.'));
 
   const apply = () => {
@@ -3674,7 +3674,7 @@ async function editExam(tab, col, draft) {
   };
   readBtn.addEventListener('click', async () => {
     const key = (kiConf().key || '').trim();
-    if (!key) { solMsg.textContent = IS_KOLLEGEN ? 'Dafür in den Einstellungen (Lasche rechts) den „KI-Zugangscode“ eintragen.' : 'Dafür den Zugangsschlüssel in der Schnelleingabe unter „KI-Hilfe“ eintragen.'; return; }
+    if (!key) { solMsg.textContent = IS_KOLLEGEN ? 'Dafür in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Dafür den Zugangsschlüssel in der Schnelleingabe unter „KI-Hilfe“ eintragen.'; return; }
     const filled = ex.tasks.some(t => (t.exp || '').trim()) || ex.tasks.length > 1;
     if (filled && !await confirmDlg('Aufgaben übernehmen', 'Die KI liest die Musterlösung und ersetzt die Aufgaben. Schon vergebene Punkte passen dann nicht mehr zu den Aufgaben. Weiter?', 'Ersetzen')) return;
     readBtn.disabled = true; solMsg.textContent = 'Die KI liest die Musterlösung …';
@@ -4509,7 +4509,7 @@ function examDialog(cls, tab, st, col) {
       kiMsg].filter(Boolean));
     if (!pages.length) kiMsg.textContent = col.scan ? 'Noch kein Scan – die KI braucht die Seiten.' : '';
     else if (k && !kiMsg.dataset.busy) kiMsg.textContent = 'Vorschlag ' + (k.von ? 'von ' + k.von + ' ' : '') + 'vom ' + fmtTs(k.at) + (k.g ? ' · Rückmeldung: ' + k.g : '');
-    else if (!key) kiMsg.textContent = IS_KOLLEGEN ? 'Noch kein Vorschlag. Für die KI in den Einstellungen (Lasche rechts) den „KI-Zugangscode“ eintragen.' : 'Noch kein Vorschlag. Korrigieren lassen: Arbeiten in den OneDrive-Ordner „Klausuren“ legen und Claude am Laptop Bescheid geben, danach oben „Korrekturen holen“.';
+    else if (!key) kiMsg.textContent = IS_KOLLEGEN ? 'Noch kein Vorschlag. Für die KI in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Noch kein Vorschlag. Korrigieren lassen: Arbeiten in den OneDrive-Ordner „Klausuren“ legen und Claude am Laptop Bescheid geben, danach oben „Korrekturen holen“.';
   };
   const runKi = async () => {
     if (!await maskDialog(cls, tab, col, [st])) return;
@@ -5355,7 +5355,7 @@ const MK_FINAL_SCHEMA = {
 };
 async function mkKIJson(system, schema, content) {
   const key = (kiConf().key || '').trim();
-  if (!key) throw new Error('Dafür in den Einstellungen (Lasche rechts) den „KI-Zugangscode“ eintragen.');
+  if (!key) throw new Error('Dafür in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.');
   const msg = await kiPost({ model: 'claude-opus-5-5', max_tokens: 16000, fallbacks: 'default', system,
     output_config: { effort: 'medium', format: { type: 'json_schema', schema } }, messages: [{ role: 'user', content }] }, key, 420000);
   try { return JSON.parse((msg.content || []).find(b => b.type === 'text').text); } catch (e) { throw new Error('Die Antwort der KI war unvollständig. Bitte noch einmal.'); }
@@ -5756,7 +5756,7 @@ async function kiBatch(cls, tab) {
   const key = (kiConf().key || '').trim();
   const cols = tab ? tab.columns.filter(c => c.scan) : [];
   const shows = [];
-  const runBox = h('div', {}, !key ? h('p', { class: 'hint' }, 'Zuerst in den Einstellungen (Lasche rechts) den „KI-Zugangscode“ eintragen.') :
+  const runBox = h('div', {}, !key ? h('p', { class: 'hint' }, 'Zuerst in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.') :
     cols.length ? cols.map(col => {
       const withPages = () => cls.students.filter(s => scanPages(tab, s.id, col.id).length);
       const open = () => withPages().filter(s => !getCell(tab, s.id, col.id + ':k'));
