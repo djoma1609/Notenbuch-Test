@@ -601,6 +601,8 @@ const IS_KOLLEGEN = location.pathname.toLowerCase().includes('/notenbuch-kollege
 const HAS_FEEDBACK = IS_TEST || IS_KOLLEGEN;
 const ENV = IS_TEST ? '.test' : IS_KOLLEGEN ? '.kollegen' : '';
 const SFX = IS_TEST ? '-Test' : IS_KOLLEGEN ? '-Kollegen' : '';   // Endung der Ordner im OneDrive
+const APPROOT = 'https://graph.microsoft.com/v1.0/me/drive/special/approot:/';
+const DD = IS_TEST ? 'Pultbuch-Daten' + SFX + '/' : '';   // technische Dateien gesammelt in einem Ordner (zuerst nur auf der Testseite)
 const KI_PROXY = 'https://notenbuch-ki.djoma1609.workers.dev/';      // Server für die KI (nur Kollegen-Seite)
 const KEY = 'lehrerkalender' + ENV + '.v1';
 const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
@@ -2852,7 +2854,7 @@ const CLIENT_ID = '4f8b18df-b021-4eb5-be30-59f8c0ed1fb1';
 const REDIRECT = IS_TEST ? 'https://djoma1609.github.io/Notenbuch-Test/' : IS_KOLLEGEN ? 'https://djoma1609.github.io/Notenbuch-Kollegen/' : 'https://djoma1609.github.io/Notenbuch/';
 const AUTH_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/';
 const SCOPE = 'Files.ReadWrite.AppFolder offline_access';
-const FILE_URL = 'https://graph.microsoft.com/v1.0/me/drive/special/approot:/' + (IS_TEST ? 'notenbuch-test-daten.js' : IS_KOLLEGEN ? 'notenbuch-kollegen-daten.js' : 'notenbuch-daten.js');
+const FILE_URL = APPROOT + DD + (IS_TEST ? 'notenbuch-test-daten.js' : IS_KOLLEGEN ? 'notenbuch-kollegen-daten.js' : 'notenbuch-daten.js');
 const AUTH_KEY = 'lehrerkalender' + ENV + '.auth', PKCE_KEY = 'lehrerkalender' + ENV + '.pkce';
 const canSync = (location.origin + location.pathname).startsWith(REDIRECT);
 
@@ -2967,6 +2969,7 @@ function loadByScript(url) {
 }
 const cloud = {
   async meta(token) {
+    await ddMigrate(token);
     const r = await fetch(FILE_URL, { headers: { Authorization: 'Bearer ' + token } });
     if (r.status === 404) return null;
     if (!r.ok) throw await httpError(r);
@@ -3008,13 +3011,85 @@ const cloud = {
   }
 };
 
+/* ---------- Aufgeräumter App-Ordner (zuerst nur Testseite) ----------
+   Alles Technische (Daten-Datei, Scans, Aufträge, Eingang, Stand der Ablage) liegt in einem Ordner
+   „Pultbuch-Daten<SFX>“; oben im App-Ordner bleibt zum Nachschauen nur „Klausuren<SFX>“.
+   Einmal je Start wird verschoben, was noch am alten Platz liegt – auch was ein noch nicht
+   aktualisiertes Gerät dort neu angelegt hat. Gibt es etwas schon an beiden Plätzen, wird der
+   Inhalt zusammengeführt (Daten-Datei über mergeState), nie einfach überschrieben. */
+const DD_OLD = ['Scans', 'Korrektur-Eingang', 'Korrektur-Auftraege', 'Korrektur-Seiten', 'Pruefungen', 'Pruefung-Auftraege'].map(n => n + SFX).concat('ablage' + SFX + '.json');
+const GR_ITEMS = 'https://graph.microsoft.com/v1.0/me/drive/items/';
+let ddP = null;
+function ddMigrate(token) {
+  if (!DD) return Promise.resolve();
+  return ddP || (ddP = ddRun(token).catch(e => { ddP = null; throw e; }));
+}
+async function ddRun(token) {
+  const hd = { Authorization: 'Bearer ' + token }, js = { ...hd, 'Content-Type': 'application/json' };
+  const get = async p => {
+    const r = await fetch(APPROOT + p.split('/').map(encodeURIComponent).join('/'), { headers: hd });
+    if (r.status === 404) return null;
+    if (!r.ok) throw await httpError(r);
+    return r.json();
+  };
+  const kids = async id => {
+    let url = GR_ITEMS + id + '/children?$top=999', out = [];
+    while (url) { const r = await fetch(url, { headers: hd }); if (!r.ok) throw await httpError(r); const j = await r.json(); out = out.concat(j.value); url = j['@odata.nextLink']; }
+    return out;
+  };
+  const move = async (it, pid) => {   // true = verschoben, false = gleichnamig schon da
+    const r = await fetch(GR_ITEMS + it.id + '?@microsoft.graph.conflictBehavior=fail', { method: 'PATCH', headers: js, body: JSON.stringify({ parentReference: { id: pid } }) });
+    if (r.ok) return true;
+    if (r.status === 409) return false;
+    throw await httpError(r);
+  };
+  const del = async it => { const r = await fetch(GR_ITEMS + it.id, { method: 'DELETE', headers: hd }); if (!r.ok && r.status !== 404) throw await httpError(r); };
+  const mergeDir = async (src, pid) => {   // Ordnerinhalt einzeln hinüber; Gleichnamiges: Ordner weiter zusammenführen, Dateien liegen schon dort
+    const there = await kids(pid);
+    for (const c of await kids(src.id)) {
+      if (await move(c, pid)) continue;
+      const t = there.find(x => x.name.toLowerCase() === c.name.toLowerCase());
+      if (c.folder && t && t.folder) await mergeDir(c, t.id);
+      else if (!c.folder && t && !t.folder && c.size === t.size) await del(c);   // gleiche Datei (z. B. derselbe Scan)
+    }
+    if (!(await kids(src.id)).length) await del(src);
+  };
+  const dataName = FILE_URL.slice(FILE_URL.lastIndexOf('/') + 1);
+  const found = [];
+  for (const n of [dataName, ...DD_OLD]) { const it = await get(n); if (it) found.push(it); }
+  if (!found.length) return;
+  let dir = await get(DD.slice(0, -1));
+  if (!dir) {
+    const r = await fetch(APPROOT.slice(0, -2) + '/children', { method: 'POST', headers: js, body: JSON.stringify({ name: DD.slice(0, -1), folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }) });
+    if (!r.ok && r.status !== 409) throw await httpError(r);
+    dir = r.ok ? await r.json() : await get(DD.slice(0, -1));
+  }
+  for (const it of found) {
+    if (await move(it, dir.id)) continue;
+    if (it.folder) { const t = await get(DD + it.name); if (t) await mergeDir(it, t.id); continue; }
+    if (it.name === dataName) {
+      // Ein altes Gerät hat die Daten-Datei am alten Platz neu geschrieben: Inhalt einarbeiten, dann entfernen.
+      const raw = await cloud.download(it, token);
+      if (raw && raw.enc) continue;   // verschlüsselt: liegen lassen
+      if (raw) {
+        const keep = { ui: S.ui, showTs: S.settings.showTs, lastBackup: S.lastBackup };
+        const merged = mergeState(Object.assign(emptyState(), raw), S);
+        merged.ui = keep.ui; merged.settings.showTs = keep.showTs; merged.lastBackup = keep.lastBackup;
+        S = merged; saveLocal(); if (auth) { auth.dirty = true; saveAuth(); }
+        if (!uiBusy()) render(); else pendingRender = true;
+      }
+    }
+    await del(it);   // gleichnamige Datei liegt schon im Daten-Ordner (Stand der Ablage) bzw. ist eingearbeitet
+  }
+}
+
 /* ---------- Scans schriftlicher Prüfungen ----------
    Je Schüler und Leistung beliebig viele Seiten. Die Bilder liegen als eigene Dateien im
    App-Ordner der OneDrive (Apps/Notenbuch/Scans), im Notenbuch steht je Seite nur ein Verweis:
    Zelle „<Spalte>:d:<Seite>“ mit dem Dateinamen. Jede Seite ist eine eigene Zelle, damit der
    Abgleich Seiten von mehreren Geräten zusammenführt. Solange ein Bild noch nicht hochgeladen
    ist, wartet es im Speicher dieses Geräts (IndexedDB) – so geht ohne Internet nichts verloren. */
-const SCAN_DIR = 'https://graph.microsoft.com/v1.0/me/drive/special/approot:/' + ('Scans' + SFX) + '/';
+const SCAN_DIR = APPROOT + DD + ('Scans' + SFX) + '/';
 const SCAN_DEL_KEY = KEY + '.scandel';
 let scanDbP = null, scanBusy = false, scanAgain = false;
 function scanDb() {
@@ -3359,6 +3434,7 @@ async function scanSync() {
     if (!names.length && !(readJson(SCAN_DEL_KEY) || []).length) return;
     const token = await getToken();
     if (!token) return;
+    await ddMigrate(token);
     const headers = { Authorization: 'Bearer ' + token };
     for (const name of names) {
       const buf = await scanStore('readonly', s => s.get(name));
@@ -3385,6 +3461,7 @@ async function scanUrl(name) {
   if (!navigator.onLine) throw new Error('Ohne Internet lässt sich diese Seite gerade nicht anzeigen.');
   const token = await getToken();
   if (!token) throw new Error('Zum Anzeigen bitte bei OneDrive anmelden.');
+  await ddMigrate(token);
   const r = await fetch(SCAN_DIR + encodeURIComponent(name), { headers: { Authorization: 'Bearer ' + token } });
   if (r.status === 404) throw new Error('Diese Seite wurde in der OneDrive nicht gefunden (evtl. von einem anderen Gerät noch nicht hochgeladen).');
   if (!r.ok) throw await httpError(r);
@@ -5020,7 +5097,7 @@ function examAcceptAll(cls, tab, col) {
    Beim Holen werden die Dateien (PDF oder Bild) zu Scan-Seiten des Schülers, die Vorschläge stehen im
    Korrekturfenster. Eingetragen wird nichts – das macht die Lehrkraft. Danach wird der Auftrag als
    erledigt umbenannt, die Kopien im Eingang werden entfernt (die Originale bleiben in „Klausuren“). */
-const INBOX = 'https://graph.microsoft.com/v1.0/me/drive/special/approot:/' + ('Korrektur-Eingang' + SFX);
+const INBOX = APPROOT + DD + ('Korrektur-Eingang' + SFX);
 async function inboxList(token) {
   const r = await fetch(INBOX + ':/children?$top=999', { headers: { Authorization: 'Bearer ' + token } });
   if (r.status === 404) return [];
@@ -5041,8 +5118,8 @@ async function inboxPages(item) {
    zum Erwartungshorizont der Leistung (kommt über „Korrekturen holen“). Auftrag je Leistung:
    Pruefung-Auftraege\<Leistung>.json = { art: "erstellen" | "sichten" | "abschliessen", klasse, fach, leistung,
      kopf: { fach, klasse, titel, thema }, wunsch, dauer, punkte, stufen, material: [{ datei, drehung }], datei? } */
-const MK_ROOT = 'https://graph.microsoft.com/v1.0/me/drive/special/approot:/' + ('Pruefungen' + SFX) + '/';
-const MK_ORDERS = 'https://graph.microsoft.com/v1.0/me/drive/special/approot:/' + ('Pruefung-Auftraege' + SFX) + '/';
+const MK_ROOT = APPROOT + DD + ('Pruefungen' + SFX) + '/';
+const MK_ORDERS = APPROOT + DD + ('Pruefung-Auftraege' + SFX) + '/';
 async function mkFiles(col) {
   const r = await fetch(MK_ROOT + encodeURIComponent(col.id) + ':/children?$top=200', { headers: { Authorization: 'Bearer ' + await getToken() } });
   if (r.status === 404) return [];
@@ -5674,7 +5751,7 @@ async function mkDialog(tab, col) {
    („Korrektur-Auftraege“). Claude am Laptop findet ihn, sortiert die Seiten in OneDrive\Klausuren,
    korrigiert und legt die Vorschläge in den Eingang. Seiten, die noch auf diesem Gerät warten,
    werden vorher hochgeladen. */
-const ORDERS = 'https://graph.microsoft.com/v1.0/me/drive/special/approot:/' + ('Korrektur-Auftraege' + SFX) + '/';
+const ORDERS = APPROOT + DD + ('Korrektur-Auftraege' + SFX) + '/';
 async function orderCorrection(cls, tab, col, progress) {
   const studs = cls.students.map((s, i) => ({ s, kz: 'S' + (i + 1), pages: scanPages(tab, s.id, col.id) })).filter(x => x.pages.length);
   if (!studs.length) throw new Error('Noch keine Arbeit gescannt.');
@@ -5686,14 +5763,14 @@ async function orderCorrection(cls, tab, col, progress) {
     await scanSync(); await new Promise(r => setTimeout(r, 2500));
   }
   // Claude bekommt nur Kopien mit abgedecktem Namen (S1-1.jpg …) und Kürzel statt Namen.
-  const token = await getToken(), dir = 'Korrektur-Seiten' + SFX + '/' + col.id, all = studs.reduce((n, x) => n + x.pages.length, 0);
+  const token = await getToken(), dir = DD + 'Korrektur-Seiten' + SFX + '/' + col.id, all = studs.reduce((n, x) => n + x.pages.length, 0);
   let done = 0;
   for (const x of studs) for (let i = 0; i < x.pages.length; i++) {
     if (progress) progress('Seite ' + (++done) + ' von ' + all + ' wird vorbereitet …');
     const cv = await pageCanvas(x.pages[i].name, pageDeg(tab, x.s.id, x.pages[i]), x.kz + ' Seite ' + (i + 1));
     maskPaint(cv, maskOf(tab, x.s.id, col).filter(r => r.pg === i));
     const blob = await new Promise(res => cv.toBlob(res, 'image/jpeg', 0.8));
-    const r = await fetch('https://graph.microsoft.com/v1.0/me/drive/special/approot:/' + dir + '/' + x.kz + '-' + (i + 1) + '.jpg:/content',
+    const r = await fetch(APPROOT + dir + '/' + x.kz + '-' + (i + 1) + '.jpg:/content',
       { method: 'PUT', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'image/jpeg' }, body: blob });
     if (!r.ok) throw await httpError(r);
   }
@@ -6132,7 +6209,7 @@ let pendingRender = false;
    Was schon abgelegt ist, steht in „ablage<SFX>.json“ im App-Ordner, damit alle Geräte denselben Stand kennen.
    Umbenannte Klassen/Leistungen ziehen um, gelöschte Seiten und Leistungen verschwinden auch hier.
    Eigene Dateien der Lehrkraft in diesen Ordnern bleiben unberührt. */
-const AB_ROOT = 'Klausuren' + SFX, AB_STATE = 'ablage' + SFX + '.json';
+const AB_ROOT = 'Klausuren' + SFX, AB_STATE = DD + 'ablage' + SFX + '.json';
 const AB_AP = 'https://graph.microsoft.com/v1.0/me/drive/special/approot', AB_ITEMS = 'https://graph.microsoft.com/v1.0/me/drive/items/';
 const abUrl = p => AB_AP + ':/' + p.split('/').map(encodeURIComponent).join('/');
 const abSafe = s => String(s || '').replace(/[\\/:*?"<>|#%\u0000-\u001f]/g, '-').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 80) || 'ohne Namen';
@@ -6311,15 +6388,36 @@ async function ablageEhDocx(cls, tab, col) {
 /* Hinweis, wo alles liegt: einmal nach der ersten Anmeldung und jederzeit unter „Automatischer Abgleich“. */
 function ablageInfo() {
   let url = '';
-  const link = h('button', { hidden: true, onclick: () => { if (url) window.open(url, '_blank', 'noopener'); } }, 'Ordner in OneDrive öffnen');
-  if (auth && navigator.onLine) getToken().then(t => t && fetch(AB_AP, { headers: { Authorization: 'Bearer ' + t } })).then(r => r && r.ok && r.json())
-    .then(it => { if (it && it.webUrl) { url = it.webUrl; link.hidden = false; where.textContent = 'Apps › ' + it.name; } }).catch(() => {});
-  const where = h('b', {}, 'Apps › Notenbuch');
+  const where = h('b', {}, 'Apps › Pultbuch › ' + AB_ROOT);
+  const link = h('button', { hidden: true, onclick: () => { if (url) window.open(url, '_blank', 'noopener'); } }, 'Klausuren in OneDrive öffnen');
+  const msg = h('p', { class: 'hint', hidden: true });
+  // Microsoft benennt den App-Ordner manchmal mit einer Nummer statt mit dem Namen – dann einmal umbenennen.
+  const ren = h('button', { hidden: true, onclick: async () => {
+    ren.disabled = true; msg.hidden = false; msg.textContent = 'Benenne um …';
+    try {
+      const hd = { Authorization: 'Bearer ' + await getToken() };
+      const before = await (await fetch(AB_AP, { headers: hd })).json();
+      const r = await fetch(AB_AP, { method: 'PATCH', headers: { ...hd, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Pultbuch' }) });
+      if (!r.ok) throw await httpError(r);
+      const after = await (await fetch(AB_AP, { headers: hd })).json();
+      if (after.id !== before.id) throw new Error('OneDrive meldet einen anderen Ordner. Bitte Bescheid geben.');
+      where.textContent = 'Apps › ' + after.name + ' › ' + AB_ROOT; ren.hidden = true; msg.textContent = 'Erledigt: Der Ordner heißt jetzt „' + after.name + '“.';
+    } catch (e) { ren.disabled = false; msg.textContent = 'Umbenennen ging nicht: ' + e.message; }
+  } }, 'Ordner „Pultbuch“ nennen');
+  if (auth && navigator.onLine) (async () => {
+    const hd = { Authorization: 'Bearer ' + await getToken() };
+    const ap = await (await fetch(AB_AP, { headers: hd })).json();
+    if (ap.name) where.textContent = 'Apps › ' + ap.name + ' › ' + AB_ROOT;
+    if (/^[0-9A-F]{16}$/i.test(ap.name || '')) ren.hidden = false;
+    const r = await fetch(abUrl(AB_ROOT), { headers: hd }), it = r.ok ? await r.json() : ap;
+    if (it.webUrl) { url = it.webUrl; link.hidden = false; }
+  })().catch(() => {});
   return h('div', { class: 'ablageinfo' },
-    h('p', {}, 'Das Pultbuch speichert alles in deiner OneDrive im Ordner ', where, ' (in deutscher Ansicht heißt „Apps“ auch „Anwendungen“). Nur auf diesen einen Ordner hat es Zugriff.'),
-    h('p', {}, 'Zum Nachschauen liegt dort der Ordner ', h('b', {}, AB_ROOT), ': Klasse › Fach › Leistung, darin Überprüfung, Erwartungshorizont, Musterlösung und je Schüler die gescannten Seiten. Er wird automatisch ergänzt. Es sind Kopien: Änderungen dort wirken nicht zurück ins Pultbuch.'),
-    h('p', { class: 'hint' }, 'Die übrigen Ordner und Dateien (Scans, Aufträge, Daten) braucht das Pultbuch selbst. Bitte dort nichts verschieben oder löschen.'),
-    link);
+    h('p', {}, 'Deine Klausuren findest du in OneDrive unter ', where, ': Klasse › Fach › Leistung, darin Überprüfung, Erwartungshorizont, Musterlösung und die Scans je Schüler.'),
+    h('p', {}, 'Der Ordner wird automatisch ergänzt. Es sind Kopien: Was du dort änderst, wirkt nicht zurück ins Pultbuch.'),
+    DD ? h('p', { class: 'hint' }, 'Daneben liegt ', h('b', {}, DD.slice(0, -1)), '. Den braucht das Pultbuch selbst, bitte dort nichts ändern.')
+      : h('p', { class: 'hint' }, 'Die übrigen Ordner und Dateien braucht das Pultbuch selbst, bitte dort nichts ändern.'),
+    link, ren, msg);
 }
 async function ablageHinweis() {
   try { if (localStorage.getItem(KEY + '.ablageInfo')) return; localStorage.setItem(KEY + '.ablageInfo', nowIso()); } catch (e) { return; }
