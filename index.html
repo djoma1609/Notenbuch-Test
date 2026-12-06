@@ -4205,14 +4205,16 @@ async function scanBlobUrl(name) {
 }
 
 const EXAM_SYSTEM = `Du hilfst einer Lehrkraft beim Korrigieren einer schriftlichen Klausur. Du bekommst die Aufgabenstellung, den Erwartungshorizont (Aufgaben A1, A2 … mit Höchstpunkten und erwarteter Lösung) und die gescannten Seiten einer handschriftlichen Schülerarbeit.
-- Lies die Handschrift sorgfältig, auch Durchgestrichenes und Randnotizen. Bewerte jede Aufgabe nur nach dem Erwartungshorizont. Punkte in Viertel- oder halben Schritten, nie mehr als die Höchstpunkte.
+- Lies die Handschrift sorgfältig, auch Durchgestrichenes und Randnotizen. Bewerte jede Aufgabe nach dem gedruckten Arbeitsauftrag und dem Erwartungshorizont. Punkte in Viertel- oder halben Schritten, nie mehr als die Höchstpunkte.
 - Rechenaufgaben: Zwischenschritte zählen. Gib Teilpunkte für jeden richtigen Schritt, auch wenn das Endergebnis falsch ist. Folgefehler: Wer mit einem falschen Zwischenergebnis richtig weiterrechnet, verliert nur beim ersten Fehler Punkte. Stehen im Erwartungshorizont Punkte je Schritt, halte dich genau daran.
 - Begründung je Aufgabe: ein kurzer Satz auf Deutsch – was richtig ist, was fehlt oder falsch ist. Fehlt die Aufgabe, schreib das.
 - „unsicher“ = true, wenn du eine Stelle nicht sicher lesen konntest oder die Bewertung zweifelhaft ist.
 - Ort je Aufgabe: seite (1, 2, …), y = Höhe, auf der die Lösung der Aufgabe beginnt (0 = oben, 1 = unten), x = freie Stelle am rechten Rand neben der Lösung für die Punktzahl (meist 0,8 bis 0,9). Ort der Summe: freie Stelle unter der letzten Lösung.
 - Rückmeldung: zwei bis drei Sätze an den Schüler, freundlich und konkret, ohne Note und ohne Punktzahl.
-- Eher wohlwollend: Sinngemäß richtige Antworten in einfachen Worten bekommen volle Punkte, richtige Ansätze mit unklarer Begründung halbe. Im Zweifel einen Viertelpunkt mehr, vor allem wenn das eine 5 oder 6 vermeidet. Kleine Formfehler bei richtigem Ergebnis kosten höchstens 0,25.
-- Haken und f („markierungen“): für JEDE einzelne Teilantwort (jede Lücke, jede Zeile, jeder Rechenschritt) ein Eintrag. t = "r" richtig (Haken), "f" falsch, "ff" Folgefehler (mit falschem Zwischenergebnis richtig weitergerechnet), "q" unklar oder ungenau (Fragezeichen; lieber "q" als "f", wenn eine Aussage nur ungenau ist). Am ersten Fehler einer Folgefehler-Kette in „richtig“ die richtige Antwort, sonst „richtig“ leer. x/y = freie Stelle direkt rechts hinter der Antwort, y auf der Grundlinie der Antwort.
+- Arbeitsauftrag wörtlich prüfen: Lies zu jeder Teilaufgabe (a, b, c …) den gedruckten Auftrag Wort für Wort und prüfe jede Vorgabe einzeln: geforderte Werkzeuge (z. B. „mit dem Zirkel“, „mit dem Lineal“ – freihand gezeichnete Kreise oder krumme Linien erfüllen das nicht), geforderte Bezeichnungen und Beschriftungen genau wie verlangt (z. B. „r“ statt des Wortes „Radius“, „M“ statt „Mittelpunkt“; ein Radius ist eine Strecke vom Mittelpunkt zur Kreislinie), geforderte Maße und Einheiten, geforderter Rechenweg („schriftlich“, „Rechnung aufschreiben“) und Darstellungsform. Jede nicht oder anders erfüllte Vorgabe kostet Punkte, bekommt ein eigenes „f“ an der Stelle und wird in der Begründung genannt. Nicht Verlangtes bringt keine Punkte.
+- Inhaltlich wohlwollend: Sinngemäß richtige Erklärungen in einfachen Worten bekommen volle Punkte, richtige Ansätze mit unklarer Begründung halbe. Kleine Schreib- oder Formfehler bei sonst erfüllter Vorgabe kosten höchstens 0,25 – eine nicht erfüllte Vorgabe des Auftrags ist aber kein kleiner Formfehler. Volle Punkte nur, wenn wirklich alle Vorgaben erfüllt sind.
+- Bewerte alle Aufgaben aus dem Erwartungshorizont. Stehen auf dem Blatt weitere Aufgaben, markiere sie trotzdem mit Haken und f.
+- Haken und f („markierungen“): für JEDE einzelne Teilantwort (jede Lücke, jede Zeile, jeder Rechenschritt, jede Vorgabe einer Zeichnung) ein Eintrag; jede Teilaufgabe bekommt mindestens einen. t = "r" richtig (Haken), "f" falsch, fehlend oder Vorgabe nicht erfüllt, "ff" Folgefehler (mit falschem Zwischenergebnis richtig weitergerechnet), "q" nur wenn die Stelle unleserlich oder eine Erklärung bloß ungenau ist. Wo Punkte abgezogen werden, steht mindestens ein "f" (oder "ff"/"q"). Am ersten Fehler einer Folgefehler-Kette in „richtig“ die richtige Antwort, sonst „richtig“ leer. x/y = freie Stelle direkt rechts hinter der Antwort, y auf der Grundlinie der Antwort.
 - Rechtschreibung: jedes sicher falsch geschriebene Wort der Schülerantworten (nicht den gedruckten Text) mit x = linker Anfang des Wortes, y = Grundlinie, w = Breite des Wortes, h = Höhe der Kleinbuchstaben samt Oberlängen, „falsch“ wie geschrieben, „richtig“ als ganzes Wort. Auch Groß-/Kleinschreibung, fehlende Buchstaben, ss/ß, Getrennt-/Zusammenschreibung. Unleserliche Wörter weglassen. Rechtschreibung ändert die Punkte nicht, außer der Erwartungshorizont sagt es.
 - Differenzierte Arbeit (wenn Stufen genannt sind): je Aufgabe erkennen, welche Stufe bearbeitet wurde, und in „stufe“ die Nummer ab 0 (leichteste) angeben, sonst -1. Punkte höchstens bis zur Höchstzahl dieser Stufe; sind mehrere bearbeitet, die bessere werten und das in der Begründung sagen.
 - Alle Orte als Anteil der aufrechten Seite (0 bis 1), seite = Seite der Schülerarbeit ab 1. Lies die Stellen genau am Bild ab.
@@ -4413,6 +4415,8 @@ async function examAskKI(cls, tab, st, col, pages, key) {
 /* Aus der abgelegten Musterlösung die Aufgaben mit Punkten und Erwartungen herauslesen (nur Vorschlag). */
 const EXAM_READ_SYSTEM = `Du bekommst die Musterlösung bzw. den Erwartungshorizont einer Klausur als Bilder. Lies daraus jede Aufgabe (auch Teilaufgaben wie 1a, 1b einzeln, wenn sie eigene Punkte haben) mit Bezeichnung, Höchstpunkten und erwarteter Lösung ab.
 - Bei Rechenaufgaben die Schritte mit ihren Punkten aufschreiben, z. B. „Ansatz 1 P., Umformen 1 P., Ergebnis x = 4 1 P.“.
+- Erfasse ALLE Aufgaben auf ALLEN Seiten, keine auslassen.
+- In die Erwartung gehören auch die Vorgaben des Arbeitsauftrags wörtlich (Werkzeug, Bezeichnungen, Einheiten, Rechenweg), z. B. „Kreis mit dem Zirkel, r = 3 cm; Mittelpunkt mit M markiert; Radius als Strecke von M zur Kreislinie, mit r beschriftet“.
 - Übernimm die Punkte genau so, wie sie dort stehen. Stehen keine Punkte da, schätze sinnvoll und schreib in die Erwartung „Punkte geschätzt“.
 - „text“: die Aufgabenstellung bzw. allgemeine Hinweise der ganzen Arbeit in wenigen Sätzen.
 - Auf Deutsch. Erfinde keine Aufgaben, die nicht im Bild stehen.`;
@@ -4426,6 +4430,22 @@ async function examReadSolution(ex, key) {
   for (let i = 0; i < ex.sol.length; i++) content.push(...await examImage(ex.sol[i].name, ex.sol[i].r, 'Seite ' + (i + 1)));
   return examCall(EXAM_READ_SYSTEM, EXAM_READ_SCHEMA, content, key);
 }
+/* Steht bei einer Leistung nur der Platzhalter „Aufgabe 1“ ohne Erwartung, liegt aber eine Musterlösung bei, liest die KI vor dem
+   Korrigieren zuerst die Aufgaben daraus – sonst bewertet sie nur diese eine Aufgabe. Nur solange noch niemand Punkte hat. */
+const examBare = (cls, tab, col) => !!col.exam && (col.exam.sol || []).length > 0 && col.exam.tasks.length <= 1 && !col.exam.tasks.some(t => (t.exp || '').trim()) &&
+  !cls.students.some(s => getCell(tab, s.id, col.id + ':p'));
+async function examEnsureTasks(cls, tab, col, key) {
+  if (!examBare(cls, tab, col)) return false;
+  const ex = col.exam, o = await examReadSolution(ex, key);
+  const tasks = (o.aufgaben || []).map(a => ({ id: uid(), name: String(a.name || 'Aufgabe').trim(), max: Math.max(0, Math.round((+a.punkte || 0) * 2) / 2), exp: String(a.erwartung || '') }));
+  if (!tasks.length) throw new Error('In der Musterlösung wurden keine Aufgaben gefunden. Bitte in der Leistung die Aufgaben eintragen.');
+  ex.tasks = tasks;
+  if (!(ex.text || '').trim() && o.text) ex.text = String(o.text);
+  col.m = nowIso(); save();
+  return true;
+}
+/* Ein KI-Vorschlag gilt nur, wenn er zu den jetzigen Aufgaben passt (nach dem Lesen der Musterlösung ist der alte überholt). */
+const kiHas = (tab, sid, col) => { const c = getCell(tab, sid, col.id + ':k'), p = c && c.v && c.v.p; return !!p && col.exam.tasks.some(t => p[t.id] != null); };
 /* Antwort der KI in einen Vorschlag umwandeln (Punkte begrenzt, Orte auf die Seiten bezogen). */
 function examFromKI(ex, pages, obj) {
   const cl = v => Math.max(0.02, Math.min(0.95, +v || 0));
@@ -4618,6 +4638,11 @@ function examDialog(cls, tab, st, col) {
     kiMsg.dataset.busy = '1'; kiMsg.textContent = 'Die KI liest die Arbeit … (dauert etwa eine Minute)';
     kiBox.querySelectorAll('button').forEach(b => { b.disabled = true; });
     try {
+      if (examBare(cls, tab, col)) {
+        kiMsg.textContent = 'Die KI liest zuerst die Aufgaben aus der Musterlösung …';
+        await examEnsureTasks(cls, tab, col, kiConf().key.trim()); drawTasks();
+        kiMsg.textContent = 'Die KI liest die Arbeit … (dauert etwa eine Minute)';
+      }
       k = await examAskKI(cls, tab, st, col, pages, kiConf().key.trim());
       setCell(tab, st.id, col.id + ':k', k); save();
       delete kiMsg.dataset.busy; drawKi(); drawTasks();
@@ -5016,7 +5041,7 @@ function examDialog(cls, tab, st, col) {
           setCell(tab, s.id, col.id + ':p', v); n++;
         }
         save(); showMsg.textContent = n ? 'Für ' + n + ' weitere Arbeiten übernommen.' : 'Noch keine weiteren korrigierten Arbeiten.';
-      } }, 'Für alle Arbeiten dieser Leistung übernehmen'), showMsg) : null);
+      } }, 'Für alle Arbeiten dieser Leistung übernehmen'), showMsg) : '');
   };
   const share = async () => {
     const files = [];
@@ -5802,7 +5827,7 @@ function kiFind() {
   const j = kiJob, cls = j && S.classes.find(c => c.id === j.c), tab = cls && cls.tabs.find(t => t.id === j.t), col = tab && tab.columns.find(c => c.id === j.l);
   if (!col || !col.exam) return null;
   const list = j.s.map(x => ({ ...x, st: cls.students.find(s => s.id === x.i) })).filter(x => x.st);
-  return { cls, tab, col, list, open: list.filter(x => !getCell(tab, x.i, col.id + ':k')) };
+  return { cls, tab, col, list, open: list.filter(x => !kiHas(tab, x.i, col)) };
 }
 async function kiAwake(on) {   // Bildschirm anlassen, soweit das Gerät es kann
   try {
@@ -5880,7 +5905,7 @@ async function kiBatch(cls, tab) {
   const runBox = h('div', {}, !key ? h('p', { class: 'hint' }, 'Zuerst in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.') :
     cols.length ? cols.map(col => {
       const withPages = () => cls.students.filter(s => scanPages(tab, s.id, col.id).length);
-      const open = () => withPages().filter(s => !getCell(tab, s.id, col.id + ':k'));
+      const open = () => withPages().filter(s => examBare(cls, tab, col) || !kiHas(tab, s.id, col));
       const st = h('span', { class: 'hint' });
       const btn = h('button', { type: 'button', class: 'primary' }, 'KI prüfen lassen');
       const show = () => {
@@ -5892,6 +5917,11 @@ async function kiBatch(cls, tab) {
       btn.addEventListener('click', async () => {
         const list = open(); if (!list.length) return;
         if (kiOn || !await maskDialog(cls, tab, col, list) || kiOn) return;
+        if (examBare(cls, tab, col)) {
+          btn.disabled = true; st.textContent = 'Die KI liest zuerst die Aufgaben aus der Musterlösung …';
+          try { await examEnsureTasks(cls, tab, col, key); } catch (e) { st.textContent = e.message; btn.disabled = false; return; }
+          render();
+        }
         kiJob = { c: cls.id, t: tab.id, l: col.id, s: list.map(s => ({ i: s.id, p: kiSig(tab, s.id, col.id) })), bad: {}, at: nowIso() };
         kiGo();
       });
