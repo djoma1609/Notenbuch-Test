@@ -3374,7 +3374,7 @@ async function scanSync() {
       if (rest.length) localStorage.setItem(SCAN_DEL_KEY, JSON.stringify(rest)); else localStorage.removeItem(SCAN_DEL_KEY);
     }
   } catch (e) { console.error('Scans:', e); }
-  finally { scanBusy = false; if (scanAgain) { scanAgain = false; scanSync(); } }
+  finally { scanBusy = false; if (scanAgain) { scanAgain = false; scanSync(); } else ablageSoon(); }
 }
 window.addEventListener('online', () => setTimeout(scanSync, 4000));
 setTimeout(scanSync, 6000);
@@ -6083,7 +6083,7 @@ async function sync(force) {
     const gen = dirtyGen;
     step = 'Dateiinfo abrufen';
     const meta = await cloud.meta(token);
-    if (meta && !force && !auth.dirty && meta.eTag === auth.etag) { auth.last = nowIso(); saveAuth(); setSync('ok'); return; }
+    if (meta && !force && !auth.dirty && meta.eTag === auth.etag) { auth.last = nowIso(); saveAuth(); setSync('ok'); ablageSoon(); return; }
     step = 'Herunterladen';
     const raw = meta && !auth.overwrite ? await cloud.download(meta, token) : null;
     step = 'Zusammenführen';
@@ -6113,7 +6113,7 @@ async function sync(force) {
       delete auth.overwrite;
     } else auth.etag = meta.eTag;
     if (dirtyGen === gen) auth.dirty = false; else scheduleSync(2500);
-    auth.last = nowIso(); saveAuth(); setSync('ok');
+    auth.last = nowIso(); saveAuth(); setSync('ok'); ablageSoon();
   } catch (e) {
     console.error(e);
     if (!navigator.onLine) setSync('offline', 'Keine Verbindung – der Abgleich folgt automatisch.');
@@ -6121,6 +6121,208 @@ async function sync(force) {
   } finally { syncing = false; }
 }
 let pendingRender = false;
+
+/* ---------- Lesbare Ablage in der OneDrive (Wunsch der Lehrkraft, 06.12.2026) ----------
+   Das Pultbuch selbst legt Scans und Word-Dateien unter Kennnummern ab. Zum Nachschauen entsteht daneben
+   automatisch der Ordner „Klausuren“ im App-Ordner: Klasse / Fach / Leistung, darin
+   Überprüfung.docx (neueste Fassung), Erwartungshorizont.docx (Aufgaben, Punkte, Notenschlüssel aus dem Pultbuch),
+   Erwartungshorizont (ausführlich).docx (aus „Überprüfung erstellen“), Musterlösung/Seite n.jpg und je Schüler
+   <Name>/Seite n.jpg. Alles sind Kopien; die Bilder kopiert OneDrive selbst (kein Herunterladen aufs Gerät).
+   Was schon abgelegt ist, steht in „ablage<SFX>.json“ im App-Ordner, damit alle Geräte denselben Stand kennen.
+   Umbenannte Klassen/Leistungen ziehen um, gelöschte Seiten und Leistungen verschwinden auch hier.
+   Eigene Dateien der Lehrkraft in diesen Ordnern bleiben unberührt. */
+const AB_ROOT = 'Klausuren' + SFX, AB_STATE = 'ablage' + SFX + '.json';
+const AB_AP = 'https://graph.microsoft.com/v1.0/me/drive/special/approot', AB_ITEMS = 'https://graph.microsoft.com/v1.0/me/drive/items/';
+const abUrl = p => AB_AP + ':/' + p.split('/').map(encodeURIComponent).join('/');
+const abSafe = s => String(s || '').replace(/[\\/:*?"<>|#%\u0000-\u001f]/g, '-').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 80) || 'ohne Namen';
+const abHash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 + s.charCodeAt(i)) >>> 0; return h.toString(36); };
+const abUniq = (used, n) => { let x = n, i = 2; while (used.has(x.toLowerCase())) x = n + ' (' + i++ + ')'; used.add(x.toLowerCase()); return x; };
+let abBusy = false, abAgain = false, abDone = '', abTimer = null;
+function ablageSoon(ms) { clearTimeout(abTimer); abTimer = setTimeout(ablageRun, ms == null ? 20000 : ms); }
+/* Was abgelegt sein soll: je Leistung Ordner und Dateien mit ihrer Quelle. */
+function ablagePlan() {
+  const plan = {}, usedC = new Set();
+  for (const cls of S.classes) {
+    const cn = abUniq(usedC, abSafe(cls.name)), usedT = new Set();
+    for (const tab of cls.tabs || []) {
+      if (!tab.columns) continue;
+      const tn = abUniq(usedT, abSafe(tab.name)), usedL = new Set();
+      for (const col of tab.columns) {
+        const files = {}, ex = col.exam;
+        if (ex && (ex.tasks || []).length) files['Erwartungshorizont.docx'] = { kind: 'eh', src: 'eh-' + abHash(JSON.stringify([cls.name, tab.name, col.name, ex.text, ex.tasks, ex.key, ex.tend, ex.diff])) };
+        ((ex && ex.sol) || []).forEach((s, i) => { files['Musterlösung/Seite ' + (i + 1) + '.jpg'] = { kind: 'scan', src: s.name }; });
+        const usedS = new Set(['musterlösung']);
+        for (const st of cls.students || []) {
+          const pages = scanPages(tab, st.id, col.id);
+          if (!pages.length) continue;
+          const dir = abUniq(usedS, abSafe(st.name));
+          pages.forEach((p, i) => { files[dir + '/Seite ' + (i + 1) + '.jpg'] = { kind: 'scan', src: p.name }; });
+        }
+        const mk = col.mk && col.mk.v ? 'mk' + col.mk.v : '';
+        if (!mk && !Object.keys(files).length) continue;
+        plan[col.id] = { base: AB_ROOT + '/' + cn + '/' + tn + '/' + abUniq(usedL, abSafe(col.name)), cls, tab, col, files, mk };
+      }
+    }
+  }
+  return plan;
+}
+async function ablageRun() {
+  if (abBusy) { abAgain = true; return; }
+  if (!auth || auth.needLogin || !navigator.onLine || !S.classes.length || !auth.last) return;
+  if (syncing || scanBusy) { ablageSoon(10000); return; }
+  const plan = ablagePlan();
+  const sig = abHash(JSON.stringify(Object.entries(plan).map(([id, c]) => [id, c.base, c.mk, Object.entries(c.files).map(([p, f]) => p + '=' + f.src)])));
+  if (sig === abDone) return;
+  abBusy = true;
+  let complete = true;
+  try {
+    const token = await getToken();
+    if (!token) return;
+    const hd = { Authorization: 'Bearer ' + token };
+    const state = await abLoad(hd);
+    const folders = new Map();
+    const folder = async path => {   // Ordner anlegen (samt übergeordneten), liefert { id, driveId }
+      if (folders.has(path)) return folders.get(path);
+      let r = await fetch(path ? abUrl(path) : AB_AP, { headers: hd });
+      if (r.status === 404 && path) {
+        const i = path.lastIndexOf('/'), up = await folder(i < 0 ? '' : path.slice(0, i));
+        r = await fetch(AB_ITEMS + up.id + '/children', { method: 'POST', headers: { ...hd, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: path.slice(i + 1), folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }) });
+        if (r.status === 409) r = await fetch(abUrl(path), { headers: hd });
+      }
+      if (!r.ok) throw await httpError(r);
+      const it = await r.json(), f = { id: it.id, driveId: (it.parentReference || {}).driveId };
+      folders.set(path, f);
+      return f;
+    };
+    const del = async path => { const r = await fetch(abUrl(path), { method: 'DELETE', headers: hd }); if (!r.ok && r.status !== 404) throw await httpError(r); };
+    const dirs = new Set();
+    const tidy = async () => {   // leer gewordene Ordner entfernen (nie Ordner mit eigenen Dateien der Lehrkraft)
+      for (const d of [...dirs].sort((a, b) => b.length - a.length)) {
+        if (!d.startsWith(AB_ROOT + '/') || d.split('/').length < 2) continue;
+        const r = await fetch(abUrl(d) + ':/children?$top=1', { headers: hd });
+        if (r.ok && !((await r.json()).value || []).length) await del(d);
+      }
+      dirs.clear();
+    };
+    const up = d => { while (d.length >= AB_ROOT.length + 2) { dirs.add(d); d = d.replace(/\/[^/]*$/, ''); } };   // Ordner samt übergeordneten zum Aufräumen vormerken
+    const drop = async (base, p) => { await del(base + '/' + p); up((base + '/' + p).replace(/\/[^/]*$/, '')); };
+    const copy = async (srcUrl, path) => {   // OneDrive kopiert selbst; vorher vorhandene Kopie entfernen
+      const i = path.lastIndexOf('/'), f = await folder(path.slice(0, i));
+      await del(path);
+      const r = await fetch(srcUrl + '/copy', { method: 'POST', headers: { ...hd, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ parentReference: { driveId: f.driveId, id: f.id }, name: path.slice(i + 1) }) });
+      if (r.status === 404) { up(path.slice(0, i)); return false; }   // Seite noch nicht hochgeladen – beim nächsten Mal (leeren Ordner nicht stehen lassen)
+      if (!r.ok) throw await httpError(r);
+      return true;
+    };
+    let n = 0;
+    const tick = async () => { if (++n % 20 === 0) await abSave(hd, state); };
+    for (const [id, c] of Object.entries(plan)) {
+      let st = state.cols[id];
+      if (st && st.base !== c.base) {   // umbenannt: alte Kopien weg, neu ablegen
+        for (const p of Object.keys(st.files)) await drop(st.base, p);
+        up(st.base); await tidy(); st = null;
+      }
+      st = state.cols[id] = st || { base: c.base, cls: c.cls.id, files: {} };
+      if (c.mk) {   // Word-Dateien aus „Überprüfung erstellen“: jeweils die neueste
+        const fs = (await mkFiles(c.col)).filter(f => /\.docx$/i.test(f.name));
+        const u = fs.find(f => !/^Erwartungshorizont/i.test(f.name)), e = fs.find(f => /^Erwartungshorizont/i.test(f.name));
+        if (u) c.files['Überprüfung.docx'] = { kind: 'item', src: u.id + '@' + u.lastModifiedDateTime, item: u.id };
+        if (e) c.files['Erwartungshorizont (ausführlich).docx'] = { kind: 'item', src: e.id + '@' + e.lastModifiedDateTime, item: e.id };
+      }
+      for (const [p, f] of Object.entries(c.files)) {
+        if (st.files[p] === f.src) continue;
+        const path = c.base + '/' + p;
+        let ok = true;
+        if (f.kind === 'eh') {
+          const r = await fetch(abUrl(path) + ':/content', { method: 'PUT', headers: { ...hd, 'Content-Type': MK_DOCX }, body: await ablageEhDocx(c.cls, c.tab, c.col) });
+          if (!r.ok) throw await httpError(r);
+        } else ok = await copy(f.kind === 'scan' ? SCAN_DIR + encodeURIComponent(f.src) + ':' : AB_ITEMS + f.item, path);
+        if (ok) st.files[p] = f.src; else complete = false;
+        await tick();
+      }
+      for (const p of Object.keys(st.files)) if (!c.files[p]) { await drop(st.base, p); delete st.files[p]; await tick(); }
+      await tidy();
+    }
+    // Leistungen ohne Ablage mehr (gelöscht, oder keine Seiten mehr): Kopien entfernen
+    const exists = id => S.classes.some(cl => (cl.tabs || []).some(t => (t.columns || []).some(x => x.id === id)));
+    for (const [id, st] of Object.entries(state.cols)) {
+      if (plan[id] || !(exists(id) || S.deleted[id] || S.deleted[st.cls])) continue;
+      for (const p of Object.keys(st.files)) await drop(st.base, p);
+      up(st.base); await tidy();
+      delete state.cols[id];
+    }
+    await abSave(hd, state);
+    if (complete) abDone = sig; else ablageSoon(300000);
+  } catch (e) { console.error('Ablage:', e); ablageSoon(300000); }
+  finally { abBusy = false; if (abAgain) { abAgain = false; ablageSoon(2000); } }
+}
+async function abLoad(hd) {
+  const local = readJson(KEY + '.ablage') || { cols: {} };
+  try {
+    const r = await fetch(abUrl(AB_STATE), { headers: hd });
+    if (r.status === 404) return { cols: {} };
+    if (!r.ok) return local;
+    const url = (await r.json())['@microsoft.graph.downloadUrl'];
+    const d = url ? await (await fetch(url)).json() : null;
+    return d && d.cols ? d : local;
+  } catch (e) { return local; }
+}
+async function abSave(hd, state) {
+  try { localStorage.setItem(KEY + '.ablage', JSON.stringify(state)); } catch (e) {}
+  const r = await fetch(abUrl(AB_STATE) + ':/content', { method: 'PUT', headers: { ...hd, 'Content-Type': 'application/json' }, body: JSON.stringify(state) });
+  if (!r.ok) throw await httpError(r);
+}
+/* Erwartungshorizont als Word-Datei: Aufgaben mit Punkten und erwarteter Lösung, Summe, Notenschlüssel. */
+async function ablageEhDocx(cls, tab, col) {
+  const Z = await mkZip(), ex = col.exam, max = examMax(ex), key = ex.key || EXAM_KEY;
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const run = (t, b, sz) => '<w:r><w:rPr>' + (b ? '<w:b/>' : '') + (sz ? '<w:sz w:val="' + sz + '"/>' : '') + '</w:rPr>' +
+    String(t == null ? '' : t).split('\n').map((l, i) => (i ? '<w:br/>' : '') + '<w:t xml:space="preserve">' + esc(l) + '</w:t>').join('') + '</w:r>';
+  const par = (t, o = {}) => '<w:p><w:pPr><w:spacing w:after="' + (o.after == null ? 120 : o.after) + '"/>' + (o.right ? '<w:jc w:val="right"/>' : '') + '</w:pPr>' + run(t, o.b, o.sz) + '</w:p>';
+  const cell = (t, w, o = {}) => '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/>' + (o.head ? '<w:shd w:val="clear" w:color="auto" w:fill="EDEDED"/>' : '') + '</w:tcPr>' + par(t, { after: 0, b: o.head || o.b, right: o.right }) + '</w:tc>';
+  const table = (ws, rows) => '<w:tbl><w:tblPr><w:tblW w:w="' + ws.reduce((a, b) => a + b, 0) + '" w:type="dxa"/><w:tblBorders>' +
+    ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(b => '<w:' + b + ' w:val="single" w:sz="4" w:color="999999"/>').join('') +
+    '</w:tblBorders><w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>' + ws.map(w => '<w:gridCol w:w="' + w + '"/>').join('') + '</w:tblGrid>' +
+    rows.map(r => '<w:tr>' + r.map((c, i) => cell(c.t, ws[i], c)).join('') + '</w:tr>').join('') + '</w:tbl>';
+  const lv = ex.diff && ex.diff.levels && ex.diff.levels.length > 1 ? ex.diff.levels : null;
+  const pts = t => fmtP(+t.max || 0) + (lv && (t.lmax || []).length ? '\n(' + t.lmax.map((v, i) => (lv[i] ? lv[i].name : 'Stufe ' + (i + 1)) + ': ' + fmtP(v)).join(', ') + ')' : '');
+  let body = par('Erwartungshorizont', { b: true, sz: 32, after: 60 }) + par(col.name + ' · ' + tab.name + ' · ' + cls.name, { after: 240 });
+  if ((ex.text || '').trim()) body += par(ex.text.trim(), { after: 240 });
+  body += table([1900, 1300, 6400], [[{ t: 'Aufgabe', head: true }, { t: 'Punkte', head: true, right: true }, { t: 'Erwartete Lösung', head: true }],
+    ...ex.tasks.map(t => [{ t: t.name || '' }, { t: pts(t), right: true }, { t: t.exp || '' }]),
+    [{ t: 'Summe', b: true }, { t: fmtP(max), b: true, right: true }, { t: '' }]]);
+  body += par('', { after: 120 }) + par('Notenschlüssel', { b: true, sz: 26, after: 80 });
+  body += table([1500, 2200, 2200], [[{ t: 'Note', head: true }, { t: 'ab Prozent', head: true, right: true }, { t: 'ab Punkten', head: true, right: true }],
+    ...[0, 1, 2, 3, 4].map(i => [{ t: String(i + 1) }, { t: key[i] + ' %', right: true }, { t: fmtP(Math.ceil(max * key[i] / 100 * 2) / 2), right: true }]),
+    [{ t: '6' }, { t: 'darunter', right: true }, { t: '', right: true }]]);
+  if (lv) body += par('Stufen: ' + lv.map(l => l.name + ' (beste Note ' + l.best + ')').join(', ') + '. Die Note bezieht sich immer auf die volle Punktzahl.', { after: 0 });
+  body += par('Stand: ' + fmtTs(nowIso(), true) + ' (aus dem Pultbuch)', { after: 0, sz: 16 });
+  const z = new Z();
+  z.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  z.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  z.file('word/document.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body +
+    '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>');
+  return z.generateAsync({ type: 'blob', mimeType: MK_DOCX });
+}
+/* Hinweis, wo alles liegt: einmal nach der ersten Anmeldung und jederzeit unter „Automatischer Abgleich“. */
+function ablageInfo() {
+  let url = '';
+  const link = h('button', { hidden: true, onclick: () => { if (url) window.open(url, '_blank', 'noopener'); } }, 'Ordner in OneDrive öffnen');
+  if (auth && navigator.onLine) getToken().then(t => t && fetch(AB_AP, { headers: { Authorization: 'Bearer ' + t } })).then(r => r && r.ok && r.json())
+    .then(it => { if (it && it.webUrl) { url = it.webUrl; link.hidden = false; where.textContent = 'Apps › ' + it.name; } }).catch(() => {});
+  const where = h('b', {}, 'Apps › Notenbuch');
+  return h('div', { class: 'ablageinfo' },
+    h('p', {}, 'Das Pultbuch speichert alles in deiner OneDrive im Ordner ', where, ' (in deutscher Ansicht heißt „Apps“ auch „Anwendungen“). Nur auf diesen einen Ordner hat es Zugriff.'),
+    h('p', {}, 'Zum Nachschauen liegt dort der Ordner ', h('b', {}, AB_ROOT), ': Klasse › Fach › Leistung, darin Überprüfung, Erwartungshorizont, Musterlösung und je Schüler die gescannten Seiten. Er wird automatisch ergänzt. Es sind Kopien: Änderungen dort wirken nicht zurück ins Pultbuch.'),
+    h('p', { class: 'hint' }, 'Die übrigen Ordner und Dateien (Scans, Aufträge, Daten) braucht das Pultbuch selbst. Bitte dort nichts verschieben oder löschen.'),
+    link);
+}
+async function ablageHinweis() {
+  try { if (localStorage.getItem(KEY + '.ablageInfo')) return; localStorage.setItem(KEY + '.ablageInfo', nowIso()); } catch (e) { return; }
+  await dlg('Wo deine Dateien liegen', ablageInfo(), [{ label: 'Verstanden', primary: true, value: true }]);
+}
 
 async function syncDialog() {
   const info = h('p', { class: 'hint' });
@@ -6135,7 +6337,8 @@ async function syncDialog() {
   };
   describe();
   const body = h('div', {},
-    h('p', { class: 'hint' }, 'Das Pultbuch legt seine Daten in einem eigenen Ordner deiner OneDrive ab (Apps/Notenbuch) und gleicht sie auf allen angemeldeten Geräten automatisch ab. Auf andere Dateien hat es keinen Zugriff.'),
+    h('p', { class: 'hint' }, 'Das Pultbuch gleicht deine Daten auf allen angemeldeten Geräten automatisch ab.'),
+    auth ? ablageInfo() : h('p', { class: 'hint' }, 'Es legt alles in einem eigenen Ordner deiner OneDrive ab (Apps › Notenbuch) und hat auf andere Dateien keinen Zugriff.'),
     info);
   const actions = [];
   if (!canSync) {
@@ -6166,6 +6369,7 @@ async function startSync() {
   // deshalb einmal still erneuert; gelingt das nicht, bittet die App um eine neue Anmeldung.
   if (canSync && navigator.onLine && !auth.silentFailed && (auth.needLogin || Date.now() > (auth.rexp || 0))) { login(true); return; }
   if (auth.needLogin) { setSync('login', 'Bitte erneut bei Microsoft anmelden.'); return; }
+  setTimeout(() => { if (auth && !auth.needLogin && !uiBusy()) ablageHinweis(); }, 4000);   // einmal zeigen, wo alles liegt
   sync();
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
