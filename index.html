@@ -2367,9 +2367,9 @@ function stickHeads() {
     const p = document.createElement('div');
     p.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:env(safe-area-inset-top);visibility:hidden;pointer-events:none';
     document.body.append(p); safeTop = p.offsetHeight; p.remove();
-    // iPhone/iPad im Browser: oben liegt eine unscharfe Glasfläche über der Seite, die Kopfzeile bleibt darunter
+    // iPhone/iPad: oben legt iOS eine unscharfe Glasfläche über die Seite, die Kopfzeile bleibt darunter
     const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    if (ios && !(matchMedia("(display-mode: standalone)").matches || navigator.standalone)) safeTop += 72;
+    if (ios) safeTop += 72;
   }
   document.querySelectorAll('.scroll.nav').forEach(sc => {
     const t = sc.firstElementChild, head = t && t.tHead;
