@@ -5069,13 +5069,16 @@ function examDialog(cls, tab, st, col) {
     // Vergrößern: zwei Finger auseinanderziehen, + / − tippen oder am Laptop Strg + Mausrad bzw. Touchpad-Zoom.
     let z = 1;
     const zoomNo = h('span', { class: 'hint exzoomno' }, '100 %');
-    const setZ = (nz, cx, cy) => {
+    // Die Stelle des Blattes unter (cx, cy) bleibt beim Vergrößern unter den Fingern bzw. der Maus (Wunsch der Lehrkraft,
+    // 08.12.2026: am iPhone sprang das Blatt nach oben links). anchor = fester Punkt des Blattes (Anteil), sonst der unter (cx, cy).
+    const blattAt = (cx, cy) => { const b = fwrap.getBoundingClientRect(); return [(cx - b.left) / b.width, (cy - b.top) / b.height]; };
+    const setZ = (nz, cx, cy, anchor) => {
       nz = Math.max(1, Math.min(4, Math.round(nz * 100) / 100));
-      const r = scroller.getBoundingClientRect();
-      if (cx == null) { cx = r.left + r.width / 2; cy = r.top + r.height / 2; }
-      const fx = (scroller.scrollLeft + cx - r.left) / fwrap.offsetWidth, fy = (scroller.scrollTop + cy - r.top) / fwrap.offsetHeight;
+      if (cx == null) { const r = scroller.getBoundingClientRect(); cx = r.left + r.width / 2; cy = r.top + r.height / 2; }
+      const [fx, fy] = anchor || blattAt(cx, cy);
       z = nz; fwrap.style.width = (z * 100) + '%'; fwrap.style.maxWidth = (1100 * z) + 'px';
-      scroller.scrollLeft = fx * fwrap.offsetWidth - (cx - r.left); scroller.scrollTop = fy * fwrap.offsetHeight - (cy - r.top);
+      const b = fwrap.getBoundingClientRect();
+      scroller.scrollLeft += b.left + fx * b.width - cx; scroller.scrollTop += b.top + fy * b.height - cy;
       zoomNo.textContent = Math.round(z * 100) + ' %';
     };
     const zOut = h('button', { type: 'button', class: 'expin on', title: 'Verkleinern', onclick: () => setZ(z / 1.25) }, '−');
@@ -5117,7 +5120,8 @@ function examDialog(cls, tab, st, col) {
       if (e.touches.length === 2) {   // zwei Finger: vergrößern / verkleinern und verschieben
         dropTouchStroke();
         const [a, b] = e.touches; sw = null;
-        pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, z, cx: (a.clientX + b.clientX) / 2, cy: (a.clientY + b.clientY) / 2, sl: scroller.scrollLeft, st: scroller.scrollTop };
+        const cx = (a.clientX + b.clientX) / 2, cy = (a.clientY + b.clientY) / 2;
+        pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, z, a: blattAt(cx, cy) };
         return;
       }
       if (e.touches.length !== 1 || (editing && fingerDraws && !moving)) { sw = null; return; }   // schreibt der Finger, kümmern sich die Stift-Ereignisse darum
@@ -5130,9 +5134,7 @@ function examDialog(cls, tab, st, col) {
       if (isPen(e)) return;
       if (pinch && e.touches.length === 2) {
         const [a, b] = e.touches, dd = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), cx = (a.clientX + b.clientX) / 2, cy = (a.clientY + b.clientY) / 2;
-        const nz = pinch.z * dd / pinch.d;
-        if (Math.abs(nz - z) > 0.01) setZ(nz, cx, cy);
-        else { scroller.scrollLeft = pinch.sl - (cx - pinch.cx); scroller.scrollTop = pinch.st - (cy - pinch.cy); }   // zwei Finger verschieben
+        setZ(pinch.z * dd / pinch.d, cx, cy, pinch.a);   // vergrößern und verschieben zugleich: der gegriffene Punkt bleibt zwischen den Fingern
         return;
       }
       if (sw && e.touches.length === 1) {
