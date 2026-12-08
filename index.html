@@ -4307,6 +4307,8 @@ function handWidth(text, size, seed) {
 }
 /* x so verschieben, dass ein Text der Breite w ganz auf der Seite bleibt (kleiner Rand). */
 const fitX = (x, w, W) => Math.max(W * 0.01, Math.min(x, W * 0.99 - w));
+/* Text einer Anmerkung: ✓ zeichnet sich selbst, ? / f / ff mit Bemerkung; eine fehlende Aufgabe heißt „4c fehlt“ (ohne f, Wunsch der Lehrkraft, 08.12.2026). */
+const markLabel = e => e.t === 'q' ? '?' : e.miss && e.c ? e.c : (e.t === 'f' || e.t === 'ff') ? e.t + (e.c ? '  ' + e.c : '') : '';
 function examStamp(cv, ex, d, pageKey, grade) {
   const ctx = cv.getContext('2d'), size = Math.max(28, cv.height * 0.03);
   ctx.setTransform(1, 0, 0, 1, 0, 0);   // scanDraw lässt die Drehung stehen
@@ -4317,10 +4319,11 @@ function examStamp(cv, ex, d, pageKey, grade) {
     const s = size * 0.95 * (e.z || 1), y = e.y * cv.height;
     // Die kurzen Striche an der Fehlerstelle (sx, sy) zeichnen wir nicht mehr: ohne Bezug wirkten sie wie
     // zufällige Schrägstriche und ließen sich nicht löschen (Wunsch der Lehrkraft, 08.12.2026). Das f steht jetzt direkt neben der Antwort.
-    const label = e.t === 'q' ? '?' : (e.t === 'f' || e.t === 'ff') ? e.t + (e.c ? '  ' + e.c : '') : '';
+    const label = markLabel(e);
     const x = fitX(e.x * cv.width, label ? handWidth(label, s, 70 + i) : s * 0.6, cv.width);
     // f = falsch, ff = Folgefehler; c = richtige Antwort, die daneben geschrieben wird (am Ausgangspunkt eines Folgefehlers)
     if (e.t === 'q') { handText(ctx, '?', x, y, s, 70 + i); return; }   // ? = unklar
+    if (e.miss && e.c) { handText(ctx, e.c, x, y, s, 90 + i); return; }   // „4c fehlt“ ohne f
     if (e.t === 'f' || e.t === 'ff') { const x2 = handText(ctx, e.t, x, y, s, 70 + i); if (e.c) handText(ctx, e.c, x2 + s * 0.3, y, s, 90 + i); return; }
     if (g['✓'] && g['✓'].length) { handText(ctx, '✓', x, y, s, 70 + i); return; }
     ctx.save(); ctx.strokeStyle = HAND_INK; ctx.lineWidth = s * 0.07; ctx.lineCap = ctx.lineJoin = 'round';   // Ersatz-Haken
@@ -4640,6 +4643,9 @@ function examFromKI(ex, pages, obj) {
   k.m = (obj.markierungen || []).map(e => { const q = place(e); if (!q) return null;
     const t = ['f', 'ff', 'q'].includes(e.t) ? e.t : 'r', id = taskOf(e.aufgabe);
     if (id) (own[id] = own[id] || []).push({ t, c: String(e.richtig || '') });
+    // „Aufgabe fehlt“ → „4c fehlt“ bzw. „Aufgabe c fehlt“, ohne f davor (Wunsch der Lehrkraft, 08.12.2026)
+    const tk = id && ex.tasks.find(x => x.id === id), nm = tk && String(tk.name || '').replace(/^\s*aufgabe\s*/i, '').trim();
+    if (nm && t === 'f' && /aufgabe fehlt/i.test(e.richtig || '')) return { pg: q.pg, x: q.x, y: q.y, t, c: (/^\d/.test(nm) ? nm : 'Aufgabe ' + nm) + ' fehlt', miss: true };
     return Object.assign({ pg: q.pg, x: q.x, y: q.y, t }, e.richtig ? { c: String(e.richtig).slice(0, 60) } : {}); }).filter(Boolean);
   // Gleiche Berichtigung doppelt (gleiches Wort, gleiche Seite): nur die erste behalten.
   // Korrifix nennt die Grundlinie meist etwas zu hoch, der Strich ging dann durchs Wort (Testlauf 08.12.2026): ein Drittel Worthöhe tiefer.
@@ -4712,7 +4718,7 @@ function examTidy(ex, k) {
   // zuerst die Punktzahlen am rechten Rand, dann Summe und Note, zuletzt Haken und f
   ex.tasks.forEach(t => { const ps = k.pos[t.id]; if (ps && k.p[t.id] != null) put(ps, wid(fmtP(k.p[t.id]) + '/' + fmtP(t.max), 1), sf * 0.45, sf * 0.4); });   // Grundlinie liegt 0,3 Schrifthöhen unter dem Ort
   if (k.pos.sum) put(k.pos.sum, wid('15/15 P. 1-', 1.2), sf, sf * 2);
-  for (const e of k.m || []) putMark(e, e.t === 'r' ? sf * 1.414 * 0.6 : wid(e.t === 'q' ? '?' : e.t + (e.c ? '  ' + e.c : ''), 0.95), sf * 0.75, sf * 0.2);
+  for (const e of k.m || []) putMark(e, e.t === 'r' ? sf * 1.414 * 0.6 : wid(markLabel(e), 0.95), sf * 0.75, sf * 0.2);
   return k;
 }
 
@@ -4918,11 +4924,11 @@ function examDialog(cls, tab, st, col) {
       edit: async () => { const v = await askText('Berichtigung', 'Richtige Schreibweise (wird darübergeschrieben)', e.c, 'Übernehmen'); if (v == null) return; e.c = v.trim(); e.edit = true; },
       del: () => { d.r = d.r.filter(x => x !== e); if (fromK(e.id)) d.rx.push(e.id); } }); } });
     if (!hd.m) d.m.forEach((e, i) => { if (e.pg === pk) {
-      const z = e.z || 1, s = size * 0.95 * z, label = e.t === 'q' ? '?' : (e.t === 'f' || e.t === 'ff') ? e.t + (e.c ? '  ' + e.c : '') : '';
+      const z = e.z || 1, s = size * 0.95 * z, label = markLabel(e);
       const wpx = Math.max(s * 0.7, label ? handWidth(label, s, 70 + i) : s * 0.6), x = fx(e.x, wpx);
       out.push({ ref: e, x: x - hw * 0.15 * z, y: e.y - sf * 0.95 * z, w: wpx / W + hw * 0.3 * z, h: sf * 1.2 * z, scale: zoomer(e),
       move: (() => { let f = 0; return (dx, dy) => { if (!f++) e.x = x; e.x += dx; e.y += dy; }; })(),
-      edit: () => { e.t = e.t === 'r' ? 'f' : e.t === 'f' ? 'ff' : e.t === 'ff' ? 'q' : 'r'; if (e.t === 'r' || e.t === 'q') delete e.c; },   // ✓ → f → ff → ? → ✓
+      edit: () => { e.t = e.t === 'r' ? 'f' : e.t === 'f' ? 'ff' : e.t === 'ff' ? 'q' : 'r'; delete e.miss; if (e.t === 'r' || e.t === 'q') delete e.c; },   // ✓ → f → ff → ? → ✓
       del: () => { d.m = d.m.filter(x => x !== e); } }); } });
     if (!hd.pts) ex.tasks.forEach((t, i) => { const ps = d.pos[t.id]; if (ps && ps.pg === pk && d.p[t.id] != null) {
       const z = ps.z || 1, wpx = handWidth(fmtP(d.p[t.id]) + '/' + fmtP(t.max), size * z, i + 1), x = fx(ps.x, wpx);
