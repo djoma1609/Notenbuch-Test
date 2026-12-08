@@ -4642,8 +4642,9 @@ function examFromKI(ex, pages, obj) {
     if (id) (own[id] = own[id] || []).push({ t, c: String(e.richtig || '') });
     return Object.assign({ pg: q.pg, x: q.x, y: q.y, t }, e.richtig ? { c: String(e.richtig).slice(0, 60) } : {}); }).filter(Boolean);
   // Gleiche Berichtigung doppelt (gleiches Wort, gleiche Seite): nur die erste behalten.
+  // Korrifix nennt die Grundlinie meist etwas zu hoch, der Strich ging dann durchs Wort (Testlauf 08.12.2026): ein Drittel Worthöhe tiefer.
   const seenR = new Set();
-  k.r = (obj.rechtschreibung || []).filter(e => e.falsch && e.richtig && e.falsch !== e.richtig).map(e => { const q = place(e); return q && { id: uid(), pg: q.pg, x: q.x, y: q.y,
+  k.r = (obj.rechtschreibung || []).filter(e => e.falsch && e.richtig && e.falsch !== e.richtig).map(e => { const q = place(e); return q && { id: uid(), pg: q.pg, x: q.x, y: +Math.min(0.99, q.y + 0.3 * Math.max(0.005, Math.min(0.1, +e.h || 0.02))).toFixed(4),
     w: Math.max(0.01, Math.min(0.9, +e.w || 0.12)), h: Math.max(0.005, Math.min(0.1, +e.h || 0.02)), f: String(e.falsch), c: String(e.richtig) }; })
     .filter(e => { if (!e) return false; const key = e.pg + '|' + e.f + '|' + e.c; if (seenR.has(key)) return false; seenR.add(key); return true; });
   // Punkte und Markierungen müssen zusammenpassen (Wunsch der Lehrkraft, 08.12.2026):
@@ -4661,13 +4662,15 @@ function examFromKI(ex, pages, obj) {
    06.12.2026). Rechnet ungefähr mit einer A4-Seite: Schrifthöhe 3 % der Seitenhöhe, ein Zeichen etwa eine halbe Schrifthöhe breit.
    Rückt ein f von seiner Stelle weg, markiert dort ein kurzer Strich den Fehler (sx, sy). */
 function examTidy(ex, k) {
-  const sf = 0.03, hw = sf * 1.414, cw = hw * 0.52, gap = 0.006, boxes = [];
+  const sf = 0.03, gap = 0.006, boxes = [];
+  // Breite wie beim Aufstempeln gemessen (A4: 1240 × 1754), statt geschätzt – die Schätzung war 1,6-mal zu breit (Testlauf 08.12.2026)
+  const wid = (txt, f) => handWidth(txt, 1754 * sf * f, 1) / 1240;
   const hit = (a, b) => a.pg === b.pg && a.x0 < b.x1 + gap && b.x0 < a.x1 + gap && a.y0 < b.y1 + gap && b.y0 < a.y1 + gap;
   const free = b => b.x0 >= 0.01 && b.x1 <= 0.99 && b.y0 >= 0.005 && b.y1 <= 0.995 && !boxes.some(o => hit(b, o));
   const fit = (o, w) => { o.x = Math.max(0.015, Math.min(o.x, 0.985 - w)); };
   // Box zu einer Stelle: dx/dy verschieben (in Anteilen), up/dn = Höhe über bzw. unter der Grundlinie
   const mk = (o, w, up, dn) => (dx, dy) => ({ pg: o.pg, x0: o.x + dx, x1: o.x + dx + w, y0: o.y + dy - up, y1: o.y + dy + dn });
-  const put = (o, w, up, dn, mark) => {
+  const put = (o, w, up, dn) => {
     fit(o, w);
     const box = mk(o, w, up, dn), h = up + dn + gap;
     // Zuerst an der Stelle, dann auf derselben Zeile hinter bzw. vor den Nachbarn, dann eine oder zwei Zeilen darunter.
@@ -4675,17 +4678,41 @@ function examTidy(ex, k) {
     const tries = [[0, 0]];
     for (const b of boxes) if (b.pg === o.pg && b.y0 < o.y + dn && o.y - up < b.y1) tries.push([b.x1 + gap - o.x, 0], [b.x0 - gap - w - o.x, 0]);
     tries.push([0, h], [0, 2 * h]);
-    const near = ([dx]) => Math.abs(dx) <= 0.25 && o.x + dx >= 0.015 && o.x + dx + w <= (mark ? 0.8 : 0.985);
+    const near = ([dx]) => Math.abs(dx) <= 0.25 && o.x + dx >= 0.015 && o.x + dx + w <= 0.985;
     let best = tries.find(tr => near(tr) && free(box(tr[0], tr[1])));
     if (!best) best = [0, 0];
     const [dx, dy] = best;
     o.x = +(o.x + dx).toFixed(4); o.y = +(o.y + dy).toFixed(4);
     boxes.push(box(dx, dy));
   };
+  /* Haken und f: Korrifix trifft die Stelle rechts neben der Antwort meist gut (Testlauf 08.12.2026). Darum nur nach rechts
+     ausweichen, nie zurück auf die Schülerschrift; ist eine Bemerkung zu lang für die Zeile, wird sie kleiner geschrieben (z). */
+  const putMark = (e, w, up, dn) => {
+    e.x = Math.max(0.015, e.x + 0.008);   // ein kleiner Abstand zur Schrift
+    const tries = [0];
+    for (const b of boxes) if (b.pg === e.pg && b.y0 < e.y + dn && e.y - up < b.y1 && b.x1 + gap > e.x) tries.push(b.x1 + gap - e.x);
+    tries.sort((a, b) => a - b);
+    const at = (dx, z) => ({ pg: e.pg, x0: e.x + dx, x1: e.x + dx + w * z, y0: e.y - up * z, y1: e.y + dn * z });
+    let best = null;
+    // erst den Rand für die Punkte frei lassen, dann notfalls bis an den Rand, zuletzt noch etwas kleiner
+    for (const [lim, zmin] of [[0.8, 0.6], [0.985, 0.6], [0.985, 0.45]]) {
+      for (const dx of tries) {
+        const z = Math.min(1, (lim - e.x - dx) / w);
+        if (dx <= 0.3 && z >= zmin && free(at(dx, z))) { best = [dx, z]; break; }
+      }
+      if (best) break;
+    }
+    // Passt nirgends: hinter die letzte Anmerkung der Zeile (lieber nah an die Punktzahl als über ein anderes f)
+    if (!best) { const dx = Math.min(0.3, tries[tries.length - 1]); best = [dx, Math.max(0.45, Math.min(1, (0.985 - e.x - dx) / w))]; }
+    const [dx, z] = best;
+    e.x = +(e.x + dx).toFixed(4);
+    if (z < 0.99) e.z = +z.toFixed(2);
+    boxes.push(at(dx, z));
+  };
   // zuerst die Punktzahlen am rechten Rand, dann Summe und Note, zuletzt Haken und f
-  ex.tasks.forEach(t => { const ps = k.pos[t.id]; if (ps && k.p[t.id] != null) put(ps, (fmtP(k.p[t.id]) + '/' + fmtP(t.max)).length * cw, sf * 0.45, sf * 0.75); });
-  if (k.pos.sum) put(k.pos.sum, 10 * cw * 1.2, sf, sf * 2);
-  for (const e of k.m || []) put(e, e.t === 'r' ? hw * 0.7 : (e.t.length + (e.c ? 2 + e.c.length : 0)) * cw, sf * 0.95, sf * 0.25, e);
+  ex.tasks.forEach(t => { const ps = k.pos[t.id]; if (ps && k.p[t.id] != null) put(ps, wid(fmtP(k.p[t.id]) + '/' + fmtP(t.max), 1), sf * 0.45, sf * 0.4); });   // Grundlinie liegt 0,3 Schrifthöhen unter dem Ort
+  if (k.pos.sum) put(k.pos.sum, wid('15/15 P. 1-', 1.2), sf, sf * 2);
+  for (const e of k.m || []) putMark(e, e.t === 'r' ? sf * 1.414 * 0.6 : wid(e.t === 'q' ? '?' : e.t + (e.c ? '  ' + e.c : ''), 0.95), sf * 0.75, sf * 0.2);
   return k;
 }
 
