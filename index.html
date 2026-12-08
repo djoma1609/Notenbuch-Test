@@ -2708,7 +2708,7 @@ function renderGrades(panel, cls, tab) {
           const dd = examData(tab, st.id, col), sum = examSum(col.exam, dd), kv = (getCell(tab, st.id, col.id + ':k') || {}).v;
           const ksum = kv ? examSum(col.exam, kv) : null;
           const prop = sum == null && ksum != null;
-          pts = h('button', { class: 'pts' + (sum != null ? ' on' : prop ? ' prop' : ''), type: 'button', onclick: () => examFlow(cls, tab, st, col) }, sum != null ? fmtP(sum) : prop ? fmtP(ksum) : 'P');
+          pts = h('button', { class: 'pts' + (sum != null ? ' on' : prop ? ' prop' : ''), type: 'button', onclick: () => examOpenFresh(cls, tab, st, col) }, sum != null ? fmtP(sum) : prop ? fmtP(ksum) : 'P');
           const label = 'Korrigieren' + (sum != null ? ' (' + fmtP(sum) + ' Punkte)' : prop ? ' (Vorschlag: ' + fmtP(ksum) + ' Punkte)' : '') + ': ' + col.name + ' – ' + st.name;
           pts.title = label; pts.setAttribute('aria-label', label);
           if (!c && kv) {
@@ -6173,6 +6173,7 @@ function kiDraw() {
 }
 if (kiJob) setTimeout(kiDraw, 1200);
 async function kiBatch(cls, tab) {
+  if (cls && tab && await freshen()) { const r = relook(cls.id, tab.id); if (r) { cls = r.cls; tab = r.tab; } }
   const key = (kiConf().key || '').trim();
   const cols = tab ? tab.columns.filter(c => c.scan) : [];
   const shows = [];
@@ -6467,6 +6468,8 @@ async function sync(force) {
     step = 'Dateiinfo abrufen';
     const meta = await cloud.meta(token);
     if (meta && !force && !auth.dirty && meta.eTag === auth.etag) { auth.last = nowIso(); saveAuth(); setSync('ok'); ablageSoon(); return; }
+    // Fenster offen und die eigenen Änderungen sind schon oben: nicht ständig neu herunterladen.
+    if (meta && !force && uiBusy() && pushedGen === dirtyGen && meta.eTag === pushedTag) { setSync('ok'); scheduleSync(4000); return; }
     step = 'Herunterladen';
     const raw = meta && !auth.overwrite ? await cloud.download(meta, token) : null;
     step = 'Zusammenführen';
@@ -6480,7 +6483,20 @@ async function sync(force) {
     if (remote) remote = Object.assign(emptyState(), remote);
     if (remote) {
       // Während einer Eingabe oder eines offenen Dialogs nicht dazwischenfunken.
-      if (!force && uiBusy()) { setSync('ok'); scheduleSync(4000); return; }
+      if (!force && uiBusy()) {
+        // Wunsch der Lehrkraft (08.12.2026): Auch bei offenem Fenster (z. B. Korrektur am iPhone) die eigenen Änderungen
+        // sofort hochladen – zusammengeführt mit dem Stand der anderen Geräte. Die Anzeige hier bleibt unverändert;
+        // den Stand der anderen Geräte übernimmt dieses Gerät, sobald das Fenster zu ist.
+        if (pushedGen !== gen) {
+          const merged = mergeState(remote, S), plain = JSON.stringify(strip(merged));
+          if (canon(strip(merged)) !== canon(strip(remote))) {
+            step = 'Hochladen';
+            pushedTag = (await cloud.upload(token, auth.key ? JSON.stringify(await encryptText(plain)) : plain)).eTag;
+          } else pushedTag = meta.eTag;
+          pushedGen = gen; auth.etag = null; saveAuth();   // auth.etag leer: Nach dem Schließen wird der Stand neu geholt.
+        }
+        setSync('ok'); scheduleSync(4000); return;
+      }
       const before = canon(strip(S));
       const keep = { ui: S.ui, showTs: S.settings.showTs, lastBackup: S.lastBackup };
       const merged = mergeState(remote, S);
@@ -6503,7 +6519,26 @@ async function sync(force) {
     else setSync('error', 'Schritt „' + step + '“: ' + e.message);
   } finally { syncing = false; }
 }
-let pendingRender = false;
+let pendingRender = false, pushedGen = -1, pushedTag = null;
+/* Vor dem Öffnen einer Korrektur den neuesten Stand aus der OneDrive holen (Wunsch der Lehrkraft, 08.12.2026):
+   Sonst zeigt z. B. der Laptop seinen alten Stand, und schon eine Berührung dort würde den neueren Stand des iPhones
+   überschreiben. true = der Stand wurde ausgetauscht (Klasse, Fach usw. dann neu suchen). */
+async function freshen() {
+  if (!auth || auth.needLogin || auth.needPw || !navigator.onLine || document.querySelector('dialog[open]')) return false;
+  const s0 = S, wait = ms => new Promise(r => setTimeout(r, ms));
+  for (let i = 0; syncing && i < 24; i++) await wait(250);
+  await Promise.race([sync(), wait(8000)]);
+  return S !== s0;
+}
+function relook(cid, tid, lid, sid) {
+  const cls = S.classes.find(c => c.id === cid), tab = cls && cls.tabs.find(t => t.id === tid),
+    col = tab && lid ? tab.columns.find(c => c.id === lid) : null, st = cls && sid ? cls.students.find(s => s.id === sid) : null;
+  return cls && tab && (!lid || col) && (!sid || st) ? { cls, tab, col, st } : null;
+}
+async function examOpenFresh(cls, tab, st, col) {
+  if (await freshen()) { const r = relook(cls.id, tab.id, col.id, st.id); if (!r) return; ({ cls, tab, col, st } = r); }
+  return examFlow(cls, tab, st, col);
+}
 
 /* ---------- Lesbare Ablage in der OneDrive (Wunsch der Lehrkraft, 06.12.2026) ----------
    Das Pultbuch selbst legt Scans und Word-Dateien unter Kennnummern ab. Zum Nachschauen entsteht daneben
