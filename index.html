@@ -4562,9 +4562,10 @@ async function maskDialog(cls, tab, col, studs) {
   return true;
 }
 /* Eine Seite als Bild für die KI (gedreht wie angezeigt, Namen abgedeckt). */
-async function examImage(name, deg, label, rects) {
+async function examImage(name, deg, label, rects, keep) {
   const cv = await pageCanvas(name, deg, label);
   maskPaint(cv, rects || []);
+  if (keep) keep.push(cv);   // für das Einrasten (inkMap)
   return [{ type: 'text', text: label + ':' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: cv.toDataURL('image/jpeg', 0.85).split(',')[1] } }];
 }
 async function examCall(system, schema, content, key) {
@@ -4583,9 +4584,13 @@ async function examAskKI(cls, tab, st, col, pages, key) {
     (sol.length ? '\n\nZuerst ' + sol.length + ' Seite(n) Musterlösung mit Erwartungen der Lehrkraft, danach die Schülerarbeit.' : '') +
     '\n\nDie Schülerarbeit hat ' + pages.length + ' Seiten in dieser Reihenfolge. Schwarze Felder verdecken nur den Namen und gehören nicht zur Arbeit.' }];
   for (let i = 0; i < sol.length; i++) content.push(...await examImage(sol[i].name, sol[i].r, 'Musterlösung Seite ' + (i + 1)));
+  const cvs = [];
   for (let i = 0; i < pages.length; i++)
-    content.push(...await examImage(pages[i].name, pageDeg(tab, st.id, pages[i]), 'Schülerarbeit Seite ' + (i + 1), maskOf(tab, st.id, col).filter(r => r.pg === i)));
-  return examFromKI(ex, pages, await examCall(EXAM_SYSTEM, EXAM_SCHEMA, content, key));
+    content.push(...await examImage(pages[i].name, pageDeg(tab, st.id, pages[i]), 'Schülerarbeit Seite ' + (i + 1), maskOf(tab, st.id, col).filter(r => r.pg === i), cvs));
+  const raw = await examCall(EXAM_SYSTEM, EXAM_SCHEMA, content, key);
+  let inks = null;
+  try { inks = {}; pages.forEach((p, i) => { const m = cvs[i] && inkMap(cvs[i]); if (m) inks[p.key] = m; }); } catch (e) { inks = null; }   // Einrasten ist nur eine Hilfe
+  return examFromKI(ex, pages, raw, inks);
 }
 /* Aus der abgelegten Musterlösung die Aufgaben mit Punkten und Erwartungen herauslesen (nur Vorschlag). */
 const EXAM_READ_SYSTEM = `Du bekommst die Musterlösung bzw. den Erwartungshorizont einer Klausur als Bilder. Lies daraus jede Aufgabe (auch Teilaufgaben wie 1a, 1b einzeln, wenn sie eigene Punkte haben) mit Bezeichnung, Höchstpunkten und erwarteter Lösung ab.
@@ -4621,8 +4626,86 @@ async function examEnsureTasks(cls, tab, col, key) {
 }
 /* Ein KI-Vorschlag gilt nur, wenn er zu den jetzigen Aufgaben passt (nach dem Lesen der Musterlösung ist der alte überholt). */
 const kiHas = (tab, sid, col) => { const c = getCell(tab, sid, col.id + ':k'), p = c && c.v && c.v.p; return !!p && col.exam.tasks.some(t => p[t.id] != null); };
-/* Antwort der KI in einen Vorschlag umwandeln (Punkte begrenzt, Orte auf die Seiten bezogen). */
-function examFromKI(ex, pages, obj) {
+/* Einrasten (Wunsch der Lehrkraft, 08.12.2026): Korrifix schätzt Stellen nur auf ein, zwei Kästchen genau. Das Pultbuch sucht darum
+   selbst auf der Seite, wo dunkle Schrift steht (gedruckt oder geschrieben), und rückt Haken, f, „fehlt“, Punkte und Rechtschreibstriche
+   daran aus. Kästchen und lange Linien zählen nicht als Schrift. Ist die Seite zu dunkel für eine klare Trennung, bleibt alles wie geliefert. */
+function inkMap(cv) {
+  const W = 400, H = Math.max(1, Math.round(cv.height * W / cv.width));
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'); g.drawImage(cv, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data, N = W * H, L = new Uint8Array(N), hist = new Uint32Array(256);
+  for (let i = 0; i < N; i++) { const l = (px[i * 4] * 299 + px[i * 4 + 1] * 587 + px[i * 4 + 2] * 114) / 1000 | 0; L[i] = l; hist[l]++; }
+  let acc = 0, bg = 255; for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= N * 0.5) { bg = v; break; } }   // Papierhelligkeit
+  const thr = Math.min(150, bg * 0.62), D = new Uint8Array(N);
+  for (let i = 0; i < N; i++) D[i] = L[i] < thr ? 1 : 0;
+  // lange gerade Linien (Rahmen, Tabellen) sind keine Schrift
+  for (let y = 0; y < H; y++) { let s = -1; for (let x = 0; x <= W; x++) { const on = x < W && D[y * W + x]; if (on && s < 0) s = x; else if (!on && s >= 0) { if (x - s > W * 0.12) for (let j = s; j < x; j++) D[y * W + j] = 2; s = -1; } } }
+  for (let x = 0; x < W; x++) { let s = -1; for (let y = 0; y <= H; y++) { const on = y < H && D[y * W + x]; if (on && s < 0) s = y; else if (!on && s >= 0) { if (y - s > H * 0.06) for (let j = s; j < y; j++) D[j * W + x] = 2; s = -1; } } }
+  const S = new Uint32Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let r = 0; for (let x = 0; x < W; x++) { r += D[y * W + x] === 1 ? 1 : 0; S[(y + 1) * (W + 1) + x + 1] = S[y * (W + 1) + x + 1] + r; } }
+  if (S[S.length - 1] > N * 0.2) return null;
+  const P = (v, n) => Math.max(0, Math.min(n, Math.round(v * n)));
+  // dunkle Punkte im Rechteck (Anteile der Seite)
+  const sum = (x0, y0, x1, y1) => { const a = P(x0, W), b = P(y0, H), c2 = Math.max(a, P(x1, W)), d = Math.max(b, P(y1, H));
+    return S[d * (W + 1) + c2] - S[b * (W + 1) + c2] - S[d * (W + 1) + a] + S[b * (W + 1) + a]; };
+  // Schriftzeile nahe yc zwischen x0 und x1: oben, Grundlinie (ohne Unterlängen)
+  const line = (x0, x1, yc, span) => {
+    const r0 = P(yc - span, H), r1 = P(yc + span, H), cnt = [];
+    for (let r = r0; r < r1; r++) cnt.push(sum(x0, r / H, x1, (r + 1) / H));
+    let best = null;
+    for (let i = 0; i < cnt.length;) {
+      if (!cnt[i]) { i++; continue; }
+      let j = i; while (j < cnt.length && (cnt[j] || cnt[j + 1])) j++;   // Lücken von einer Zeile überbrücken
+      const part = cnt.slice(i, j), mx = Math.max(...part); let bot = j - 1; while (bot > i && cnt[bot] < mx * 0.25) bot--;
+      const o = { top: (r0 + i) / H, bot: (r0 + bot + 1) / H }, dist = Math.abs(o.bot - yc);
+      if (!best || dist < best.dist) best = Object.assign(o, { dist });
+      i = j;
+    }
+    return best;
+  };
+  // Spalten mit Schrift in einer Zeile
+  const col = (x, ln) => sum(x / W, ln.top, (x + 1) / W, ln.bot) > 0;
+  return { W, H, sum, line, col };
+}
+/* Haken / f ans Ende der Schrift in seiner Zeile rücken. */
+function inkSnapMark(ink, e) {
+  const ln = ink.line(Math.max(0, e.x - 0.3), Math.min(1, e.x + 0.05), e.y, 0.045); if (!ln) return false;
+  const W = ink.W, p0 = Math.round(e.x * W), gapN = Math.round(0.03 * W);
+  let end = -1;
+  for (let x = Math.max(0, p0 - 2); x <= Math.min(W - 1, p0 + 2); x++) if (ink.col(x, ln)) { end = x; break; }
+  if (end >= 0) { let x = end; while (x < W && x - end <= gapN) { if (ink.col(x, ln)) end = x; x++; } }
+  else for (let x = p0 - 3; x >= Math.max(0, p0 - Math.round(0.12 * W)); x--) if (ink.col(x, ln)) { end = x; break; }
+  if (end < 0) return false;
+  const nx = (end + 1) / W + 0.015;
+  if (Math.abs(nx - e.x) > 0.2 || Math.abs(ln.bot - e.y) > 0.05) return false;
+  e.x = +nx.toFixed(4); e.y = +ln.bot.toFixed(4);
+  return true;
+}
+/* Rechtschreibstrich genau unter das Wort legen, das Korrifix gemeint hat. */
+function inkSnapWord(ink, r) {
+  const x0 = Math.max(0, r.x - 0.08), x1 = Math.min(1, r.x + r.w + 0.08), ln = ink.line(x0, x1, r.y, 0.025); if (!ln) return;
+  // Wortlücke: mehr als ein Drittel der Zeilenhöhe (Buchstaben stehen enger)
+  const W = ink.W, gapN = Math.max(2, Math.round(0.3 * (ln.bot - ln.top) * ink.H)), segs = [];
+  let s = -1, last = -1;
+  for (let x = Math.round(x0 * W); x <= Math.round(x1 * W); x++) {
+    if (ink.col(x, ln)) { if (s < 0) s = x; last = x; }
+    else if (s >= 0 && x - last > gapN) { segs.push([s, last]); s = -1; }
+  }
+  if (s >= 0) segs.push([s, last]);
+  // so viele Wörter wie das falsche Wort hat; das Wort, das Korrifix' Stelle und Breite am besten trifft
+  const tx0 = r.x * W, tx1 = (r.x + r.w) * W, nw = Math.max(1, String(r.f || '').trim().split(/\s+/).length);
+  let best = null, bs = -Infinity;
+  for (let i = 0; i + nw - 1 < segs.length; i++) {
+    const a = segs[i][0], b = segs[i + nw - 1][1] + 1, o = Math.min(b, tx1) - Math.max(a, tx0); if (o <= 0) continue;
+    const sc = o - 0.5 * Math.abs((b - a) - (tx1 - tx0));
+    if (sc > bs) { bs = sc; best = [a, b - 1]; }
+  }
+  if (!best) return;
+  r.x = +(best[0] / W).toFixed(4); r.w = +Math.max(0.02, (best[1] - best[0] + 1) / W).toFixed(4); r.y = +ln.bot.toFixed(4);
+}
+/* Antwort der KI in einen Vorschlag umwandeln (Punkte begrenzt, Orte auf die Seiten bezogen).
+   inks (freiwillig): je Seitenschlüssel die gefundene Schrift, zum Einrasten. */
+function examFromKI(ex, pages, obj, inks) {
   const cl = v => Math.max(0.02, Math.min(0.95, +v || 0));
   const place = o => { const p = pages[Math.max(0, Math.min(pages.length - 1, (o && o.seite || 1) - 1))]; return p ? { pg: p.key, x: cl(o.x), y: cl(o.y) } : null; };
   const k = { p: {}, w: {}, u: {}, pos: {}, g: String(obj.rueckmeldung || ''), at: nowIso() };
@@ -4661,18 +4744,21 @@ function examFromKI(ex, pages, obj) {
     if (ms.every(m => /aufgabe fehlt/i.test(m.c))) k.p[t.id] = 0;   // nur wenn die ganze Aufgabe fehlt
     else if ((bad && k.p[t.id] >= max) || (!bad && k.p[t.id] < max)) k.u[t.id] = true;
   }
-  examTidy(ex, k);
+  if (inks) for (const r of k.r) if (inks[r.pg]) inkSnapWord(inks[r.pg], r);
+  examTidy(ex, k, inks);
   return k;
 }
 /* Anmerkungen eines KI-Vorschlags so legen, dass alles auf dem Blatt bleibt und sich nichts überlagert (Wunsch der Lehrkraft,
    06.12.2026). Rechnet ungefähr mit einer A4-Seite: Schrifthöhe 3 % der Seitenhöhe, ein Zeichen etwa eine halbe Schrifthöhe breit.
    Rückt ein f von seiner Stelle weg, markiert dort ein kurzer Strich den Fehler (sx, sy). */
-function examTidy(ex, k) {
+function examTidy(ex, k, inks) {
   const sf = 0.03, gap = 0.006, boxes = [];
+  // nichts auf vorhandene Schrift legen (Einrasten, siehe inkMap)
+  const inkOn = b => { const m = inks && inks[b.pg]; return !!m && m.sum(b.x0, b.y0, b.x1, b.y1) > 2; };
   // Breite wie beim Aufstempeln gemessen (A4: 1240 × 1754), statt geschätzt – die Schätzung war 1,6-mal zu breit (Testlauf 08.12.2026)
   const wid = (txt, f) => handWidth(txt, 1754 * sf * f, 1) / 1240;
   const hit = (a, b) => a.pg === b.pg && a.x0 < b.x1 + gap && b.x0 < a.x1 + gap && a.y0 < b.y1 + gap && b.y0 < a.y1 + gap;
-  const free = b => b.x0 >= 0.01 && b.x1 <= 0.99 && b.y0 >= 0.005 && b.y1 <= 0.995 && !boxes.some(o => hit(b, o));
+  const free = b => b.x0 >= 0.01 && b.x1 <= 0.99 && b.y0 >= 0.005 && b.y1 <= 0.995 && !boxes.some(o => hit(b, o)) && !inkOn(b);
   const fit = (o, w) => { o.x = Math.max(0.015, Math.min(o.x, 0.985 - w)); };
   // Box zu einer Stelle: dx/dy verschieben (in Anteilen), up/dn = Höhe über bzw. unter der Grundlinie
   const mk = (o, w, up, dn) => (dx, dy) => ({ pg: o.pg, x0: o.x + dx, x1: o.x + dx + w, y0: o.y + dy - up, y1: o.y + dy + dn });
@@ -4682,6 +4768,7 @@ function examTidy(ex, k) {
     // Zuerst an der Stelle, dann auf derselben Zeile hinter bzw. vor den Nachbarn, dann eine oder zwei Zeilen darunter.
     // Nicht nach oben (dort steht meist der gedruckte Auftrag) und nie weit weg; passt nichts, bleibt es an seiner Stelle.
     const tries = [[0, 0]];
+    if (inks) tries.push([0.03, 0], [0.06, 0], [0.09, 0], [0, -0.012], [0, 0.012], [0.04, -0.012], [0.04, 0.012]);   // neben der Schrift
     for (const b of boxes) if (b.pg === o.pg && b.y0 < o.y + dn && o.y - up < b.y1) tries.push([b.x1 + gap - o.x, 0], [b.x0 - gap - w - o.x, 0]);
     tries.push([0, h], [0, 2 * h]);
     const near = ([dx]) => Math.abs(dx) <= 0.25 && o.x + dx >= 0.015 && o.x + dx + w <= 0.985;
@@ -4694,7 +4781,17 @@ function examTidy(ex, k) {
   /* Haken und f: Korrifix trifft die Stelle rechts neben der Antwort meist gut (Testlauf 08.12.2026). Darum nur nach rechts
      ausweichen, nie zurück auf die Schülerschrift; ist eine Bemerkung zu lang für die Zeile, wird sie kleiner geschrieben (z). */
   const putMark = (e, w, up, dn) => {
-    e.x = Math.max(0.015, e.x + 0.008);   // ein kleiner Abstand zur Schrift
+    const ink = inks && inks[e.pg];
+    // „4c fehlt“: eine freie Stelle in der Nähe suchen (meist das leere Antwortfeld)
+    if (e.miss && ink) {
+      for (const dy of [0, 0.02, -0.02, 0.04, 0.06]) {
+        for (let x = Math.max(0.02, e.x); x + w <= 0.78; x += 0.04) {
+          const b = { pg: e.pg, x0: x, x1: x + w, y0: e.y + dy - up, y1: e.y + dy + dn };
+          if (free(b)) { e.x = +x.toFixed(4); e.y = +(e.y + dy).toFixed(4); boxes.push(b); return; }
+        }
+      }
+    }
+    if (!(ink && !e.miss && inkSnapMark(ink, e))) e.x = Math.max(0.015, e.x + 0.008);   // ans Ende der Schrift, sonst kleiner Abstand
     const tries = [0];
     for (const b of boxes) if (b.pg === e.pg && b.y0 < e.y + dn && e.y - up < b.y1 && b.x1 + gap > e.x) tries.push(b.x1 + gap - e.x);
     tries.sort((a, b) => a - b);
