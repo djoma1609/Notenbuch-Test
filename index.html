@@ -372,6 +372,14 @@ dialog.dlg.handdlg { width: min(900px, calc(100vw - 16px)); max-height: calc(100
 }
 /* Bildschirmtastatur offen (iPhone/iPad): Fenster in den sichtbaren Bereich über der Tastatur rücken */
 html.kb dialog.dlg { inset: var(--vvt, 0px) 0 auto 0; margin: 8px auto 0; max-height: calc(var(--vvh, 100vh) - 16px); overflow: auto; }
+.dlgjump { position: fixed; z-index: 5; display: flex; flex-direction: column; gap: 10px; transform: translateY(-50%); pointer-events: none; }
+.dlgjump button.iconbtn { pointer-events: auto; width: 36px; height: 36px; background: #fff; color: var(--ink); border: 1.5px solid var(--ink);
+  border-radius: 50%; animation: jumpglow 6s infinite; transition: opacity .2s; }
+.dlgjump button.iconbtn.off { opacity: 0 !important; pointer-events: none; animation: none; }
+.dlgjump button.iconbtn:hover, .dlgjump button.iconbtn:focus-visible { animation: none; opacity: 1; color: var(--good); border-color: var(--good); }
+@keyframes jumpglow { 0%, 80%, 100% { opacity: .3; color: var(--ink); border-color: var(--ink); box-shadow: none; }
+  88% { opacity: 1; color: var(--good); border-color: var(--good); box-shadow: 0 0 0 5px rgba(47, 143, 99, .2); } }
+@media (pointer: coarse) { .dlgjump button.iconbtn { width: 42px; height: 42px; } }
 dialog.dlg:focus { outline: none; }   /* Safari zeichnet sonst einen blauen Rand ums ganze Fenster */
 dialog.dlg::backdrop { background: rgba(30, 25, 15, .45); }
 dialog.dlg .dlg-head { display: flex; align-items: center; gap: 10px; margin: -6px -6px 16px; }
@@ -820,7 +828,7 @@ function dlg(title, content, actions) {
       return;
     }
     const d = h('dialog', { class: 'dlg' });
-    const close = v => { d.close(); d.remove(); resolve(v); };
+    const close = v => { if (d.jumpOff) d.jumpOff(); d.close(); d.remove(); resolve(v); };
     const run = async a => { const v = a.fn ? await a.fn() : a.value; if (v !== KEEP) close(v); };
     const asCheck = primary && !primary.button;
     const extras = actions.filter(a => !isCancel(a) && !(a === primary && asCheck));
@@ -840,9 +848,32 @@ function dlg(title, content, actions) {
     d.addEventListener('cancel', e => { e.preventDefault(); close(cancelVal); });
     document.body.append(d);
     d.showModal();
+    dlgJump(d);
     const f = d.querySelector('input[type=text], input[type=password], textarea');
     if (f) { f.focus(); f.select(); } else d.focus();
   });
+}
+/* Lange Fenster: Pfeile zum schnellen Springen nach oben und unten (Wunsch der Lehrkraft, 08.12.2026).
+   Blass im Hintergrund, leuchten immer wieder kurz grün auf. Neben dem Fenster, wenn dort Platz ist, sonst am rechten Rand. */
+function dlgJump(d) {
+  const go = top => d.scrollTo({ top, behavior: 'smooth' });
+  const up = iconBtn('jup', 'Nach oben', () => go(0)), dn = iconBtn('jdown', 'Nach unten', () => go(d.scrollHeight));
+  const box = h('div', { class: 'dlgjump' }, up, dn);
+  d.append(box);
+  const upd = () => {
+    const r = d.getBoundingClientRect(), rest = d.scrollHeight - d.clientHeight - d.scrollTop, long = d.scrollHeight - d.clientHeight > 80;
+    box.style.top = Math.round(r.top + r.height / 2) + 'px';
+    const w = box.offsetWidth || 36;
+    box.style.left = Math.round(r.right + w + 18 <= innerWidth ? r.right + 10 : r.right - w - 6) + 'px';
+    up.classList.toggle('off', !long || d.scrollTop < 40);
+    dn.classList.toggle('off', !long || rest < 40);
+  };
+  const ro = window.ResizeObserver ? new ResizeObserver(upd) : null;
+  if (ro) { ro.observe(d); if (d.firstChild) ro.observe(d.firstChild); }
+  d.addEventListener('scroll', upd, { passive: true });
+  addEventListener('resize', upd);
+  d.jumpOff = () => { removeEventListener('resize', upd); if (ro) ro.disconnect(); };
+  upd();
 }
 function field(label, input) { return h('label', { class: 'field' }, h('span', {}, label), input); }
 function askText(title, label, value, okLabel) {
@@ -1291,6 +1322,8 @@ ICONS.image = '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5"
 ICONS.trash = '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>';
 ICONS.undo = '<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>';
 ICONS.chat = '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>';
+ICONS.jup = '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>';
+ICONS.jdown = '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>';
 ICONS.redo ='<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>';
 ICONS.inbox ='<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>';
 function iconBtn(name, label, onclick) {
