@@ -2914,6 +2914,32 @@ async function shareOrDownload(files) {
   }
   files.forEach(f => download(f, f.name, f.type || 'application/octet-stream'));
 }
+/* Seiten (Zeichenflächen) als eine PDF, jede Seite A4-breit im Seitenverhältnis des Bildes. Ohne fremde Bibliothek. */
+async function imagesPdf(cvs) {
+  const pages = [];
+  for (const cv of cvs) {
+    const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.85));
+    if (blob) pages.push({ w: cv.width, h: cv.height, data: new Uint8Array(await blob.arrayBuffer()) });
+  }
+  if (!pages.length) return null;
+  const enc = new TextEncoder(), parts = [], offs = [];
+  let len = 0;
+  const add = x => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+  const obj = (n, body) => { offs[n] = len; add(n + ' 0 obj\n'); body(); add('\nendobj\n'); };
+  add('%PDF-1.4\n%âãÏÓ\n');
+  obj(1, () => add('<< /Type /Catalog /Pages 2 0 R >>'));
+  obj(2, () => add('<< /Type /Pages /Kids [' + pages.map((_, i) => (3 + i * 3) + ' 0 R').join(' ') + '] /Count ' + pages.length + ' >>'));
+  pages.forEach((p, i) => {
+    const o = 3 + i * 3, W = 595.28, H = Math.round(W * p.h / p.w * 100) / 100, c = 'q ' + W + ' 0 0 ' + H + ' 0 0 cm /Im' + i + ' Do Q';
+    obj(o, () => add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + W + ' ' + H + '] /Resources << /XObject << /Im' + i + ' ' + (o + 1) + ' 0 R >> >> /Contents ' + (o + 2) + ' 0 R >>'));
+    obj(o + 1, () => { add('<< /Type /XObject /Subtype /Image /Width ' + p.w + ' /Height ' + p.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + p.data.length + ' >>\nstream\n'); add(p.data); add('\nendstream'); });
+    obj(o + 2, () => add('<< /Length ' + c.length + ' >>\nstream\n' + c + '\nendstream'));
+  });
+  const size = 3 + pages.length * 3, xref = len;
+  add('xref\n0 ' + size + '\n0000000000 65535 f \n' + offs.slice(1).map(x => String(x).padStart(10, '0') + ' 00000 n \n').join(''));
+  add('trailer\n<< /Size ' + size + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n');
+  return new Blob(parts, { type: 'application/pdf' });
+}
 function download(content, filename, mime) {
   const url = URL.createObjectURL(new Blob([content], { type: mime }));
   const a = h('a', { href: url, download: filename.replace(/[\\/:*?"<>|]/g, '_') });
@@ -5023,12 +5049,8 @@ function examDialog(cls, tab, st, col) {
     prevB.onclick = () => show(idx - 1); nextB.onclick = () => show(idx + 1);
     const close = () => { try { fdlg.close(); } catch (e) {} fdlg.remove();
       if (window.visualViewport) { visualViewport.removeEventListener('resize', pin); visualViewport.removeEventListener('scroll', pin); } (content.closest('dialog') || document.body).classList.remove('exfullopen'); const k = canvases.indexOf(fc); if (k >= 0) canvases.splice(k, 1); sel = null; paintPages(); drawUndo(); };
-    // Diese Seite (mit allen Anmerkungen) teilen oder sichern
-    const shareOne = async () => {
-      const blob = await new Promise(res => fc.toBlob(res, 'image/jpeg', 0.85)); if (!blob) return;
-      const f = new File([blob], (col.name + ' ' + st.name + ' S' + (idx + 1) + '.jpg').replace(/[\\/:*?"<>|]/g, '_'), { type: 'image/jpeg' });
-      await shareOrDownload([f]);
-    };
+    // Ganze Arbeit (alle Seiten mit allen Anmerkungen) als eine PDF teilen oder sichern (Wunsch der Lehrkraft, 08.12.2026)
+    const shareOne = () => share();
     const fwrap = h('div', { class: 'exwrap exfullwrap' }, fc, flayer);
     const scroller = h('div', { class: 'exfullpg' }, fwrap);
     // Vergrößern: zwei Finger auseinanderziehen, + / − tippen oder am Laptop Strg + Mausrad bzw. Touchpad-Zoom.
@@ -5049,7 +5071,7 @@ function examDialog(cls, tab, st, col) {
     const doneB = iconBtn('check', 'Fertig', close); doneB.classList.add('primary');
     const box = h('div', { class: 'exfull' },
       h('div', { class: 'exfullbar' }, h('div', { class: 'exfl' }, iconBtn('close', 'Vollbild schließen', close)),
-        h('div', { class: 'exfc' }), h('div', { class: 'exfr' }, editB, iconBtn('export', 'Diese Seite teilen oder sichern', shareOne), doneB)),
+        h('div', { class: 'exfc' }), h('div', { class: 'exfr' }, editB, iconBtn('export', 'Ganze Arbeit als PDF teilen oder sichern', shareOne), doneB)),
       scroller,
       h('div', { class: 'exfullnav' }, zOut, zoomNo, zIn, pages.length > 1 ? h('span', { class: 'exnavgap' }) : null,
         ...(pages.length > 1 ? [prevB, pgNo, nextB] : [])),
@@ -5175,7 +5197,7 @@ function examDialog(cls, tab, st, col) {
     fc.addEventListener('pointerup', up);
     fc.addEventListener('pointercancel', () => { if (cur && cur.touch) dropTouchStroke(); else up(); });
     fc.addEventListener('contextmenu', e => e.preventDefault());
-    fc.free = () => {};
+    fc.free = () => {}; fc.full = true;
     canvases.push(fc);
     const host = content.closest('dialog') || document.body;
     host.classList.add('exfullopen');   // das Fenster dahinter darf nicht mitscrollen
@@ -5266,14 +5288,12 @@ function examDialog(cls, tab, st, col) {
         save(); showMsg.textContent = n ? 'Für ' + n + ' weitere Arbeiten übernommen.' : 'Noch keine weiteren korrigierten Arbeiten.';
       } }, 'Für alle Arbeiten dieser Leistung übernehmen'), showMsg) : '');
   };
+  // Alle Seiten in einer PDF: Browser lassen beim Sichern mehrerer Bilder meist nur das erste durch.
   const share = async () => {
-    const files = [];
-    for (let i = 0; i < canvases.length; i++) {
-      const blob = await new Promise(res => canvases[i].toBlob(res, 'image/jpeg', 0.85));
-      if (blob) files.push(new File([blob], (col.name + ' ' + st.name + ' S' + (i + 1) + '.jpg').replace(/[\\/:*?"<>|]/g, '_'), { type: 'image/jpeg' }));
-    }
-    if (!files.length) return;
-    await shareOrDownload(files);
+    if (sel) { sel = null; paintPages(); }   // Auswahlrahmen nicht mit in die PDF
+    const pdf = await imagesPdf(canvases.filter(c => !c.full && c.width > 1));
+    if (!pdf) return;
+    await shareOrDownload([new File([pdf], (col.name + ' ' + st.name + '.pdf').replace(/[\\/:*?"<>|]/g, '_'), { type: 'application/pdf' })]);
   };
   drawTasks(); drawKi(); drawSpell(); drawMarks(); drawShow(); drawUndo(); paintHead();
   // Voriger/Nächster: lösen die (ausgeblendeten) Knöpfe unten im Fenster aus – so bleibt alles auf einem Bildschirm.
