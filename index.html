@@ -1561,7 +1561,7 @@ function schuleFields() {
 function saveSchule(v) { S.settings.schule = v; S.settings.m = nowIso(); save(); }
 async function schuleDialog() {
   const f = schuleFields();
-  const r = await dlg('Meine Schule', h('div', {}, h('p', { class: 'hint' }, 'Danach richtet die KI Überprüfungen aus: Lehrplan, Operatoren und Anforderungsbereiche deines Landes, passend zur Schulform.'), f.el),
+  const r = await dlg('Meine Schule', h('div', {}, h('p', { class: 'hint' }, 'Danach richtet Korrifix Überprüfungen aus: Lehrplan, Operatoren und Anforderungsbereiche deines Landes, passend zur Schulform.'), f.el),
     [{ label: 'Abbrechen', value: null }, { label: 'Übernehmen', primary: true, fn: () => f.read() }]);
   if (r) saveSchule(r);
 }
@@ -1583,7 +1583,7 @@ async function intro() {
     },
     () => {
       const sf = schuleFields(), old = JSON.stringify(sf.read());
-      return { t: 'Meine Schule', el: [h('p', {}, 'Danach richtet die KI Überprüfungen aus: Lehrplan, Operatoren und Anforderungsbereiche deines Landes, passend zur Schulform.'), sf.el],
+      return { t: 'Meine Schule', el: [h('p', {}, 'Danach richtet Korrifix Überprüfungen aus: Lehrplan, Operatoren und Anforderungsbereiche deines Landes, passend zur Schulform.'), sf.el],
         save: () => { if (JSON.stringify(sf.read()) !== old) saveSchule(sf.read()); } };
     },
     // Handy und iPad: Home-Bildschirm, Laptop: Favoritenleiste
@@ -1592,7 +1592,7 @@ async function intro() {
         : 'Auf iPad und Handy legst du es stattdessen auf den Home-Bildschirm. Wie das geht, steht dort an dieser Stelle.')] }),
     IS_KOLLEGEN ? () => {
       const kc = h('input', { type: 'text', value: kiConf().key || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-      return { t: 'KI freischalten', el: [h('p', {}, 'Mit einer KI können Überprüfungen vorbereitet und korrigiert sowie Noten aus freien Sätzen eingetragen werden. Sie macht nur Vorschläge, du entscheidest. Der Code ist in deiner Einladung enthalten.'), field('Korrifix-Zugangscode', kc)],
+      return { t: 'Korrifix freischalten', el: [h('p', {}, 'Mit Korrifix können Überprüfungen vorbereitet und korrigiert sowie Noten aus freien Sätzen eingetragen werden. Sie macht nur Vorschläge, du entscheidest. Der Code ist in deiner Einladung enthalten.'), field('Korrifix-Zugangscode', kc)],
         save: () => { const v = kc.value.trim(); if (v !== (kiConf().key || '')) { try { localStorage.setItem(KI_KEY, JSON.stringify(Object.assign({}, kiConf(), { on: !!v, key: v }))); } catch (e) {} } } };
     } : null,
     () => {   // Eigene Schrift ist freiwillig; fehlende Zeichen setzt handText in einer Ersatzschrift.
@@ -1642,9 +1642,9 @@ async function tour() {
     ['nav.tabs.sub', 'Schüler und Fächer', 'Je Klasse: der Reiter „Schüler“ und deine Fächer. Mit „+“ kommt ein Fach oder eine Liste dazu.'],
     ['.bar .seg', 'Halbjahr und Jahr', 'Umschalten zwischen 1. Halbjahr, 2. Halbjahr und Jahresnote. Lange drücken verdeckt die Noten (z. B. am Beamer).'],
     ['button[aria-label="Neue Leistung"]', 'Neue Leistung', 'Eine Klassenarbeit, ein Test oder eine mündliche Note. Unter „Leistung bearbeiten“ geht es zu Scans, Korrektur und „Überprüfung erstellen“.'],
-    ['button[aria-label^="Schnelleingabe"]', 'Schnelleingabe', 'Noten tippen oder diktieren, z. B. „Lena 2, Tom 3+“. Mit KI versteht sie auch freiere Sätze.'],
-    ['button[aria-label^="Klausuren von der KI"], button[aria-label^="Korrektur anstoßen"]', 'Korrektur', 'Gescannte Arbeiten von der KI vorkorrigieren lassen und Vorschläge übernehmen. Eingetragen wird nur, was du bestätigst.'],
-    ['#drawerTab', 'Einstellungen', 'Hier sind Abgleich, Sicherung, Meine Schule, Meine Handschrift, KI und dieser Rundgang.'],
+    ['button[aria-label^="Schnelleingabe"]', 'Schnelleingabe', 'Noten tippen oder diktieren, z. B. „Lena 2, Tom 3+“. Mit Korrifix versteht sie auch freiere Sätze.'],
+    ['button[aria-label^="Klausuren von Korrifix"], button[aria-label^="Korrektur anstoßen"]', 'Korrektur', 'Gescannte Arbeiten von Korrifix vorkorrigieren lassen und Vorschläge übernehmen. Eingetragen wird nur, was du bestätigst.'],
+    ['#drawerTab', 'Einstellungen', 'Hier sind Abgleich, Sicherung, Meine Schule, Meine Handschrift, Korrifix und dieser Rundgang.'],
     ['#fbTab', 'Rückmeldung', 'Fehler, Wünsche, Lob – über die Sprechblase kommt alles direkt an.']
   ];
   const seen = el => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
@@ -2035,7 +2035,7 @@ function kiUseDialog() {
       ...months.map(m => h('div', {}, h('h3', { class: 'sec low' }, monName(m) + (m === mon ? ' (dieser Monat)' : '') + ': ' + usd(sum[m].usd)),
         h('ul', { class: 'kiuselist' }, Object.entries(sum[m].by).sort((x, y) => y[1].usd - x[1].usd).map(([w, b]) =>
           h('li', {}, h('span', {}, w + ' (' + b.n + '×)'), h('b', {}, usd(b.usd))))))) ] :
-      h('p', {}, 'Noch keine KI-Anfrage gezählt.'),
+      h('p', {}, 'Noch keine Korrifix-Anfrage gezählt.'),
     h('p', { class: 'hint' }, 'Gezählt wird seit dem 06.12.2026 auf allen Geräten, die abgeglichen werden. Ungefähre Werte nach Preisliste; abgerechnet wird in US-Dollar.'));
   return dlg('Korrifix-Verbrauch', body, [{ label: 'Schließen', value: null }]);
 }
@@ -2053,7 +2053,7 @@ async function kiPostOnce(body, key, ms) {
           headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2026-10-21',
             'anthropic-beta': 'server-side-fallback-2026-07-01', 'anthropic-dangerous-direct-browser-access': 'true' },
           body: JSON.stringify(body) });
-  } catch (e) { clearTimeout(timer); throw new Error(e.name === 'AbortError' ? 'Die KI hat zu lange gebraucht.' : 'Keine Verbindung zur KI. Ist das Internet an?'); }
+  } catch (e) { clearTimeout(timer); throw new Error(e.name === 'AbortError' ? 'Korrifix hat zu lange gebraucht.' : 'Keine Verbindung zu Korrifix. Ist das Internet an?'); }
   let msg;
   try { msg = await res.json(); } catch (e) { msg = {}; }
   finally { clearTimeout(timer); }
@@ -2062,12 +2062,12 @@ async function kiPostOnce(body, key, ms) {
     const t = (msg.error || {}).message || '';
     throw new Error(status === 401 ? (IS_KOLLEGEN ? 'Der Korrifix-Zugangscode stimmt nicht.' : 'Der Zugangsschlüssel stimmt nicht.') :
       status === 429 ? 'Zu viele Anfragen – bitte kurz warten.' :
-      status === 402 || /credit/i.test(t) ? (IS_KOLLEGEN ? 'Das KI-Guthaben für den Test ist aufgebraucht. Bitte der Lehrkraft Bescheid geben, die dich eingeladen hat.' : 'Das Guthaben beim KI-Anbieter ist aufgebraucht.') :
-      'Die KI meldet einen Fehler: ' + (t || status));
+      status === 402 || /credit/i.test(t) ? (IS_KOLLEGEN ? 'Das Korrifix-Guthaben für den Test ist aufgebraucht. Bitte der Lehrkraft Bescheid geben, die dich eingeladen hat.' : 'Das Guthaben für Korrifix ist aufgebraucht.') :
+      'Korrifix meldet einen Fehler: ' + (t || status));
   }
   kiCount(body, msg.usage);
-  if (msg.stop_reason === 'refusal') throw new Error('Die KI hat diese Anfrage abgelehnt.');
-  if (msg.stop_reason === 'max_tokens') throw new Error('Die Antwort der KI war zu lang und wurde abgeschnitten. Bitte noch einmal.');
+  if (msg.stop_reason === 'refusal') throw new Error('Korrifix hat diese Anfrage abgelehnt.');
+  if (msg.stop_reason === 'max_tokens') throw new Error('Die Antwort von Korrifix war zu lang und wurde abgeschnitten. Bitte noch einmal.');
   return msg;
 }
 /* Ist ein Antwort-Schema für die KI zu umfangreich („grammar is too large“), fragt das Pultbuch noch einmal ohne
@@ -2090,7 +2090,7 @@ async function askKI(cls, tab, text, colId, key) {
   const msg = await kiPost(req.body, key, 90000);
   const block = (msg.content || []).find(b => b.type === 'text');
   let obj;
-  try { obj = JSON.parse(block.text); } catch (e) { throw new Error('Die Antwort der KI war unvollständig. Bitte noch einmal.'); }
+  try { obj = JSON.parse(block.text); } catch (e) { throw new Error('Die Antwort von Korrifix war unvollständig. Bitte noch einmal.'); }
   const sid = new Map([...req.sc].map(([id, k]) => [k, id])), cid = new Map([...req.lc].map(([id, k]) => [k, id]));
   const names = new Map(cls.students.map(s => [req.sc.get(s.id), s.name]));
   return {
@@ -2209,7 +2209,7 @@ function quickPanel(cls, tab) {
       chk.addEventListener('change', () => { r.on = chk.checked; r.onSet = true; quickMark(); });
       upd(!('on' in r));
       return h('div', { class: 'qrow' }, chk, stSel, what, chips,
-        h('span', { class: 'qinfo' }, h('b', {}, col ? col.name : '?'), r.src ? ' · „' + r.src + '“' : '', info));
+        h('span', { class: 'qinfo' }, h('b', {}, col ? col.name : '?'), r.src ? ' · „' + (r.src === 'KI' ? 'Korrifix' : r.src) + '“' : '', info));
     }));
     if (!QE.rows.length && ta.value.trim()) box.append(h('p', { class: 'hint' }, 'Noch nichts erkannt. Beispiel: „Lena 2, Emre 3 plus“.'));
     quickMark();
@@ -2285,8 +2285,8 @@ function quickPanel(cls, tab) {
   // KI-Zusatz: nur auf diesem Gerät, standardmäßig aus.
   const conf = kiConf();
   const kiOn = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!conf.on });
-  const kiKey = h('input', { type: 'password', value: conf.key || '', placeholder: IS_KOLLEGEN ? 'Code aus der Einladung' : 'sk-ant-…', autocomplete: 'off', 'aria-label': 'Zugangsschlüssel für die KI' });
-  const kiBtn = h('button', { type: 'button' }, '✦ KI fragen');
+  const kiKey = h('input', { type: 'password', value: conf.key || '', placeholder: IS_KOLLEGEN ? 'Code aus der Einladung' : 'sk-ant-…', autocomplete: 'off', 'aria-label': 'Zugangsschlüssel für Korrifix' });
+  const kiBtn = h('button', { type: 'button' }, '✦ Korrifix fragen');
   const kiShow = () => {
     try { localStorage.setItem(KI_KEY, JSON.stringify({ on: kiOn.checked, key: kiKey.value.trim() })); } catch (e) {}
     kiBtn.hidden = !(kiOn.checked && kiKey.value.trim());
@@ -2295,7 +2295,7 @@ function quickPanel(cls, tab) {
   kiShow();
   kiBtn.addEventListener('click', async () => {
     const text = ta.value.trim(); if (!text) { msg.textContent = 'Erst etwas tippen oder diktieren.'; return; }
-    stop(); kiBtn.disabled = true; msg.textContent = 'Die KI denkt nach …';
+    stop(); kiBtn.disabled = true; msg.textContent = 'Korrifix denkt nach …';
     try {
       const { c, t } = L();
       const r = await askKI(c, t, text, colSel.value, kiKey.value.trim());
@@ -2306,10 +2306,10 @@ function quickPanel(cls, tab) {
     kiBtn.disabled = false;
   });
   tools.append(kiBtn, msg);
-  const kiBox = h('details', { class: 'kibox' }, h('summary', {}, 'KI-Hilfe (Zusatz)'),
-    h('label', { class: 'switchrow' }, h('span', {}, 'KI-Hilfe auf diesem Gerät', h('small', {}, 'Versteht freiere Sätze und beantwortet Fragen zu diesem Fach')), kiOn),
+  const kiBox = h('details', { class: 'kibox' }, h('summary', {}, 'Korrifix-Hilfe (Zusatz)'),
+    h('label', { class: 'switchrow' }, h('span', {}, 'Korrifix-Hilfe auf diesem Gerät', h('small', {}, 'Versteht freiere Sätze und beantwortet Fragen zu diesem Fach')), kiOn),
     field(IS_KOLLEGEN ? 'Korrifix-Zugangscode (aus der Einladung, bleibt nur auf diesem Gerät)' : 'Zugangsschlüssel (bleibt nur auf diesem Gerät)', kiKey),
-    h('p', { class: 'hint' }, 'Gesendet werden: Klasse, Fach, Leistungen, Noten und Ihr Satz – Schülernamen werden vorher durch Kürzel (S1, S2 …) ersetzt. Ein falsch verstandener Name kann im Satz unverändert mitgehen. Kosten fallen beim KI-Anbieter an.'));
+    h('p', { class: 'hint' }, 'Gesendet werden: Klasse, Fach, Leistungen, Noten und Ihr Satz – Schülernamen werden vorher durch Kürzel (S1, S2 …) ersetzt. Ein falsch verstandener Name kann im Satz unverändert mitgehen. Kosten fallen für Korrifix an.'));
 
   const apply = () => {
     stop();
@@ -2617,7 +2617,7 @@ function renderGrades(panel, cls, tab) {
           h('span', { class: 'wide' }, label), h('span', { class: 'narrow' }, short)), () => setView(v), () => { rowView.mask = !rowView.mask; render(); }))),
     h('span', { class: 'grow' }),
     cls.students.length && tab.columns.length ? iconBtn('voice', 'Schnelleingabe: Noten tippen oder diktieren', () => quickToggle(cls, tab)) : null,
-    (auth || IS_KOLLEGEN) ? iconBtn('inbox', IS_KOLLEGEN ? 'Klausuren von der KI vorkorrigieren lassen' : 'Korrektur anstoßen und Ergebnisse holen', () => fetchCorrections(cls, tab)) : null,
+    (auth || IS_KOLLEGEN) ? iconBtn('inbox', IS_KOLLEGEN ? 'Klausuren von Korrifix vorkorrigieren lassen' : 'Korrektur anstoßen und Ergebnisse holen', () => fetchCorrections(cls, tab)) : null,
     iconBtn('export', 'CSV-Export', () => exportCsv(cls, tab, view))));
   if (QE && QE.tabId === tab.id) {
     if (tab.columns.length && cls.students.length) { panel.append(quickPanel(cls, tab)); Promise.resolve().then(quickMark); } else quickClose();
@@ -2756,7 +2756,7 @@ async function editColumn(tab, col, view) {
       field('Zählt zu (z. B. ein Referat zu den Klassenarbeiten)', cat),
       h('label', { class: 'switchrow' }, h('span', {}, 'Unterschrift abhaken', h('small', {}, 'Je Schüler einen Haken setzen, sobald die Unterschrift vorliegt')), sign),
       h('label', { class: 'switchrow' }, h('span', {}, 'Scans ablegen', h('small', {}, 'Je Schüler die fotografierte Arbeit ablegen (liegt in deinem OneDrive)')), scan),
-      h('label', { class: 'switchrow' }, h('span', {}, 'Leistung korrigieren', h('small', {}, 'Erwartungshorizont mit Aufgaben und Punkten, Note nach Notenschlüssel; die KI kann die Scans vorab prüfen')), exam),
+      h('label', { class: 'switchrow' }, h('span', {}, 'Leistung korrigieren', h('small', {}, 'Erwartungshorizont mit Aufgaben und Punkten, Note nach Notenschlüssel; Korrifix kann die Scans vorab prüfen')), exam),
       field('Halbjahr', half),
       field('Gewichtung innerhalb des Bereichs (z. B. 2 = zählt doppelt)', factor)), actions);
   if (!r) return;
@@ -3871,10 +3871,10 @@ async function editExam(tab, col, draft) {
         // und legt daraus die Aufgaben mit Punkten und Erwartungen an – wie „Aufgaben daraus übernehmen“.
         for (const f of words) {
           const key = (kiConf().key || '').trim();
-          if (!key) throw new Error(IS_KOLLEGEN ? 'Für Word-Dateien in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Für Word-Dateien den Zugangsschlüssel in der Schnelleingabe unter „KI-Hilfe“ eintragen.');
+          if (!key) throw new Error(IS_KOLLEGEN ? 'Für Word-Dateien in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Für Word-Dateien den Zugangsschlüssel in der Schnelleingabe unter „Korrifix-Hilfe“ eintragen.');
           const filled = ex.tasks.some(t => (t.exp || '').trim()) || ex.tasks.length > 1;
-          if (filled && !await confirmDlg('Aufgaben übernehmen', 'Die KI liest „' + f.name + '“ und ersetzt die Aufgaben. Schon vergebene Punkte passen dann nicht mehr zu den Aufgaben. Weiter?', 'Ersetzen')) continue;
-          solMsg.textContent = 'Die KI liest „' + f.name + '“ … (dauert etwa eine Minute)';
+          if (filled && !await confirmDlg('Aufgaben übernehmen', 'Korrifix liest „' + f.name + '“ und ersetzt die Aufgaben. Schon vergebene Punkte passen dann nicht mehr zu den Aufgaben. Weiter?', 'Ersetzen')) continue;
+          solMsg.textContent = 'Korrifix liest „' + f.name + '“ … (dauert etwa eine Minute)';
           const text = await mkDocxText(f);
           if (!text.trim()) throw new Error('In „' + f.name + '“ steht kein Text.');
           let pages = [];
@@ -3904,14 +3904,14 @@ async function editExam(tab, col, draft) {
   };
   readBtn.addEventListener('click', async () => {
     const key = (kiConf().key || '').trim();
-    if (!key) { solMsg.textContent = IS_KOLLEGEN ? 'Dafür in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Dafür den Zugangsschlüssel in der Schnelleingabe unter „KI-Hilfe“ eintragen.'; return; }
+    if (!key) { solMsg.textContent = IS_KOLLEGEN ? 'Dafür in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Dafür den Zugangsschlüssel in der Schnelleingabe unter „Korrifix-Hilfe“ eintragen.'; return; }
     const filled = ex.tasks.some(t => (t.exp || '').trim()) || ex.tasks.length > 1;
-    if (filled && !await confirmDlg('Aufgaben übernehmen', 'Die KI liest die Musterlösung und ersetzt die Aufgaben. Schon vergebene Punkte passen dann nicht mehr zu den Aufgaben. Weiter?', 'Ersetzen')) return;
-    readBtn.disabled = true; solMsg.textContent = 'Die KI liest die Musterlösung …';
+    if (filled && !await confirmDlg('Aufgaben übernehmen', 'Korrifix liest die Musterlösung und ersetzt die Aufgaben. Schon vergebene Punkte passen dann nicht mehr zu den Aufgaben. Weiter?', 'Ersetzen')) return;
+    readBtn.disabled = true; solMsg.textContent = 'Korrifix liest die Musterlösung …';
     try {
       const o = await examReadSolution(ex, key);
       const tasks = (o.aufgaben || []).map(a => ({ id: uid(), name: String(a.name || 'Aufgabe').trim(), max: Math.max(0, Math.round((+a.punkte || 0) * 2) / 2), exp: String(a.erwartung || '') }));
-      if (!tasks.length) throw new Error('Die KI hat keine Aufgaben gefunden.');
+      if (!tasks.length) throw new Error('Korrifix hat keine Aufgaben gefunden.');
       ex.tasks = tasks; draw();
       if (!(ex.text || '').trim() && o.text) { ex.text = String(o.text); textTa.value = ex.text; }
       solMsg.textContent = tasks.length + ' Aufgaben übernommen – bitte Punkte und Erwartungen prüfen.';
@@ -4069,13 +4069,13 @@ async function editExam(tab, col, draft) {
   if (col.exam) actions.push({ label: 'Erwartungshorizont entfernen', cls: 'danger left', value: 'del' });
   const r = await dlg('Erwartungshorizont – ' + col.name, h('div', {},
     h('h3', { class: 'sec' }, 'Musterlösung mit Erwartungen'),
-    h('p', { class: 'hint' }, 'Ihre Lösung bzw. Ihren Erwartungshorizont scannen, fotografieren oder als PDF oder Word-Datei ablegen. Die KI liest diese Seiten bei jeder Prüfung mit. Eine mit „Überprüfung erstellen“ erstellte Arbeit steht hier schon von selbst.'),
+    h('p', { class: 'hint' }, 'Ihre Lösung bzw. Ihren Erwartungshorizont scannen, fotografieren oder als PDF oder Word-Datei ablegen. Korrifix liest diese Seiten bei jeder Prüfung mit. Eine mit „Überprüfung erstellen“ erstellte Arbeit steht hier schon von selbst.'),
     h('div', { class: 'scantools' }, h('button', { type: 'button', class: 'primary', onclick: async () => {
       await docScanner(null, null, null, null, { label: 'Musterlösung', onPage: async buf => { const name = 'scan-' + uid() + '.jpg'; await scanStore('readwrite', s => s.put(buf, name)); ex.sol.push({ name, t: nowIso() }); ex._added.push(name); } });
       drawSol(); } }, 'Scannen'),
       iconBtn('image', 'Bild, PDF oder Word-Datei auswählen', () => pick(false)), readBtn), solMsg,
     solBox,
-    field('Die ganze Arbeit: Aufgabenstellung und Hinweise (wird der KI mitgegeben)', textTa),
+    field('Die ganze Arbeit: Aufgabenstellung und Hinweise (wird Korrifix mitgegeben)', textTa),
     h('h3', { class: 'sec low' }, 'Differenzierung'), diffBox,
     h('h3', { class: 'sec low' }, 'Aufgaben'), list,
     h('div', { class: 'exrow' }, h('button', { type: 'button', onclick: () => { ex.tasks.push({ id: uid(), name: 'Aufgabe ' + (ex.tasks.length + 1), max: 4, exp: '' }); draw(); } }, '+ Aufgabe'), total),
@@ -4427,8 +4427,8 @@ async function maskDialog(cls, tab, col, studs) {
     where.textContent = x.s.name + ' · Seite ' + (pg + 1) + ' von ' + x.pages.length;
     segAll.classList.toggle('active', !single); segOne.classList.toggle('active', single);
     bPart.textContent = part === 1 ? 'Nur oben zeigen' : 'Ganze Seite zeigen';
-    hint.textContent = common.length || own.size ? 'Schwarz = für die KI verdeckt. Auf dem Gerät bleibt der Name lesbar. Rahmen ziehen, verschieben oder mit × entfernen.'
-      : 'Mit Finger oder Maus einen Rahmen um den Namen ziehen. Nur die KI sieht ihn dann nicht mehr, auf dem Gerät bleibt er lesbar.';
+    hint.textContent = common.length || own.size ? 'Schwarz = für Korrifix verdeckt. Auf dem Gerät bleibt der Name lesbar. Rahmen ziehen, verschieben oder mit × entfernen.'
+      : 'Mit Finger oder Maus einen Rahmen um den Namen ziehen. Nur Korrifix sieht ihn dann nicht mehr, auf dem Gerät bleibt er lesbar.';
     if (!page) { stage.width = 900; stage.height = 560; layer.replaceChildren(); return; }
     stage.width = page.width; stage.height = Math.round(page.height * part);
     stage.getContext('2d').drawImage(page, 0, 0);
@@ -4517,10 +4517,10 @@ async function maskDialog(cls, tab, col, studs) {
   const body = h('div', {}, hint, h('div', { class: 'exrow' }, h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Vorige Seite', onclick: () => step(-1) }, '‹'), where,
       h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Nächste Seite', onclick: () => step(1) }, '›')),
     wrap, msg, h('div', { class: 'exrow maskopts' }, h('span', {}, 'Rahmen gilt für'), h('div', { class: 'seg' }, segAll, segOne), bPart),
-    h('h3', { class: 'sec low' }, 'So sieht es die KI'), grid);
-  const p = dlg('Namen abdecken', body, [{ label: 'Abbrechen', value: null }, { label: 'Weiter zur KI', primary: true, fn: async () => {
+    h('h3', { class: 'sec low' }, 'So sieht es Korrifix'), grid);
+  const p = dlg('Namen abdecken', body, [{ label: 'Abbrechen', value: null }, { label: 'Weiter zu Korrifix', primary: true, fn: async () => {
     const open = items.filter(x => !rectsOf(x).some(r => r.pg < x.pages.length));
-    if (open.length && !confirm((open.length === items.length ? 'Es ist noch kein Name abgedeckt.' : 'Bei ' + open.length + ' Arbeiten ist nichts abgedeckt.') + ' Trotzdem an die KI senden?')) return KEEP;
+    if (open.length && !confirm((open.length === items.length ? 'Es ist noch kein Name abgedeckt.' : 'Bei ' + open.length + ' Arbeiten ist nichts abgedeckt.') + ' Trotzdem an Korrifix senden?')) return KEEP;
     return 'ok';
   } }]);
   const dl = body.closest('dialog'); if (dl) dl.classList.add('maskdlg');
@@ -4544,7 +4544,7 @@ async function examCall(system, schema, content, key) {
   const msg = await kiPost({ model: 'claude-opus-5-5', max_tokens: 16000, fallbacks: 'default', system,
     output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
     messages: [{ role: 'user', content }] }, key, 300000);
-  try { return JSON.parse((msg.content || []).find(b => b.type === 'text').text); } catch (e) { throw new Error('Die Antwort der KI war unvollständig. Bitte noch einmal.'); }
+  try { return JSON.parse((msg.content || []).find(b => b.type === 'text').text); } catch (e) { throw new Error('Die Antwort von Korrifix war unvollständig. Bitte noch einmal.'); }
 }
 /* Schickt Erwartungshorizont, Musterlösung und Seiten an die KI – ohne Namen, die Arbeit heißt nur S1, S2 … */
 async function examAskKI(cls, tab, st, col, pages, key) {
@@ -4806,22 +4806,22 @@ function examDialog(cls, tab, st, col) {
   const drawKi = () => {
     const key = (kiConf().key || '').trim();
     kiBox.replaceChildren(...[
-      pages.length && key ? h('button', { type: 'button', onclick: runKi }, '✦ KI prüfen lassen') : null,
+      pages.length && key ? h('button', { type: 'button', onclick: runKi }, '✦ Korrifix prüfen lassen') : null,
       k ? h('button', { type: 'button', onclick: takeAll }, 'Alle Vorschläge übernehmen') : null,
       kiMsg].filter(Boolean));
-    if (!pages.length) kiMsg.textContent = col.scan ? 'Noch kein Scan – die KI braucht die Seiten.' : '';
+    if (!pages.length) kiMsg.textContent = col.scan ? 'Noch kein Scan – Korrifix braucht die Seiten.' : '';
     else if (k && !kiMsg.dataset.busy) kiMsg.textContent = 'Vorschlag ' + (k.von ? 'von Korrifix ' : '') + 'vom ' + fmtTs(k.at) + (k.g ? ' · Rückmeldung: ' + k.g : '');
-    else if (!key) kiMsg.textContent = IS_KOLLEGEN ? 'Noch kein Vorschlag. Für die KI in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Noch kein Vorschlag. Korrigieren lassen: Arbeiten in den OneDrive-Ordner „Klausuren“ legen und Korrifix am Laptop starten, danach oben „Korrekturen holen“.';
+    else if (!key) kiMsg.textContent = IS_KOLLEGEN ? 'Noch kein Vorschlag. Für Korrifix in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Noch kein Vorschlag. Korrigieren lassen: Arbeiten in den OneDrive-Ordner „Klausuren“ legen und Korrifix am Laptop starten, danach oben „Korrekturen holen“.';
   };
   const runKi = async () => {
     if (!await maskDialog(cls, tab, col, [st])) return;
-    kiMsg.dataset.busy = '1'; kiMsg.textContent = 'Die KI liest die Arbeit … (dauert etwa eine Minute)';
+    kiMsg.dataset.busy = '1'; kiMsg.textContent = 'Korrifix liest die Arbeit … (dauert etwa eine Minute)';
     kiBox.querySelectorAll('button').forEach(b => { b.disabled = true; });
     try {
       if (examBare(cls, tab, col)) {
-        kiMsg.textContent = 'Die KI liest zuerst die Aufgaben aus der Musterlösung …';
+        kiMsg.textContent = 'Korrifix liest zuerst die Aufgaben aus der Musterlösung …';
         await examEnsureTasks(cls, tab, col, kiConf().key.trim()); drawTasks();
-        kiMsg.textContent = 'Die KI liest die Arbeit … (dauert etwa eine Minute)';
+        kiMsg.textContent = 'Korrifix liest die Arbeit … (dauert etwa eine Minute)';
       }
       k = await examAskKI(cls, tab, st, col, pages, kiConf().key.trim());
       setCell(tab, st.id, col.id + ':k', k); save();
@@ -5726,7 +5726,7 @@ async function mkKIJson(system, schema, content) {
   const msg = await kiPost({ model: 'claude-opus-5-5', max_tokens: 16000, fallbacks: 'default', system: mk ? system + MK_BILD_HINT : system,
     output_config: { effort: 'medium', format: { type: 'json_schema', schema: mk ? MK_SCHEMA_KI : schema } }, messages: [{ role: 'user', content }] }, key, 420000);
   let o;
-  try { o = JSON.parse((msg.content || []).find(b => b.type === 'text').text); } catch (e) { throw new Error('Die Antwort der KI war unvollständig. Bitte noch einmal.'); }
+  try { o = JSON.parse((msg.content || []).find(b => b.type === 'text').text); } catch (e) { throw new Error('Die Antwort von Korrifix war unvollständig. Bitte noch einmal.'); }
   return mk ? mkBilderLesen(o) : o;
 }
 async function mkPut(col, name, body, type) {
@@ -5833,7 +5833,7 @@ SICHTEN: Die Lehrkraft hat die Fassung in Word überarbeitet und hochgeladen (Te
     MK_FINAL_SCHEMA, [{ type: 'text', text: angaben + '\n\nEndgültige Fassung „' + f.name + '“:\n' + text + (ehText ? '\n\nErwartungshorizont „' + eh.name + '“:\n' + ehText : '') }]);
   const tasks = (o.aufgaben || []).map(a => Object.assign({ id: uid(), name: String(a.name || 'Aufgabe').trim(), max: Math.max(0, Math.round((+a.punkte || 0) * 4) / 4), exp: String(a.erwartung || '') },
     job.stufen && (a.lmax || []).length ? { lmax: a.lmax.map(v => Math.max(0, Math.round((+v || 0) * 4) / 4)) } : {}));
-  if (!tasks.length) throw new Error('Die KI hat in der Fassung keine Aufgaben gefunden.');
+  if (!tasks.length) throw new Error('Korrifix hat in der Fassung keine Aufgaben gefunden.');
   const hasPts = cls.students.some(s => getCell(tab, s.id, col.id + ':p'));
   if (hasPts && !await confirmDlg('Erwartungshorizont ersetzen', 'Es gibt schon vergebene Punkte. Die Aufgaben werden ersetzt, die Punkte passen dann evtl. nicht mehr. Weiter?', 'Ersetzen')) throw new Error('Abgebrochen – nichts geändert.');
   col.exam = Object.assign({ sol: [], key: EXAM_KEY.slice(), tend: false }, col.exam || {}, { text: String(o.text || ''), tasks });
@@ -5991,7 +5991,7 @@ async function mkDialog(tab, col) {
     if (!r.ok) throw await httpError(r);
     mk.sent = nowIso(); mk.art = art; touch();
   };
-  const run = async (btn, fn, done) => { btn.disabled = true; msg.textContent = IS_KOLLEGEN ? 'Die KI arbeitet … (1–3 Minuten, Fenster bitte offen lassen)' : 'Wird übergeben …'; try { await fn(); msg.textContent = done; drawFiles(); } catch (e) { msg.textContent = e.message; } btn.disabled = false; };
+  const run = async (btn, fn, done) => { btn.disabled = true; msg.textContent = IS_KOLLEGEN ? 'Korrifix arbeitet … (1–3 Minuten, Fenster bitte offen lassen)' : 'Wird übergeben …'; try { await fn(); msg.textContent = done; drawFiles(); } catch (e) { msg.textContent = e.message; } btn.disabled = false; };
   const bMake = h('button', { type: 'button', class: 'primary' }, 'Entwurf erstellen lassen');
   bMake.addEventListener('click', () => {
     if (!mk.mat.length && !mk.wunsch.trim()) { msg.textContent = 'Bitte Material scannen oder Wünsche eintragen.'; return; }
@@ -6018,7 +6018,7 @@ async function mkDialog(tab, col) {
     const docs = files.filter(isDocx);
     if (!docs.length) { msg.textContent = 'Es gibt noch keine Word-Datei zum Abschließen.'; return; }
     const sel = h('select', {}, docs.map((f, i) => h('option', { value: i }, f.name)));
-    const ok = await dlg('Abschließen', h('div', {}, h('p', {}, IS_KOLLEGEN ? 'Welche Fassung ist die endgültige? Die KI macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen).' : 'Welche Fassung ist die endgültige? Korrifix macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen, Musterlösung). Er kommt über „Korrekturen holen“ ins Notenbuch.'), field('Endgültige Fassung', sel)),
+    const ok = await dlg('Abschließen', h('div', {}, h('p', {}, IS_KOLLEGEN ? 'Welche Fassung ist die endgültige? Korrifix macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen).' : 'Welche Fassung ist die endgültige? Korrifix macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen, Musterlösung). Er kommt über „Korrekturen holen“ ins Notenbuch.'), field('Endgültige Fassung', sel)),
       [{ label: 'Abbrechen', value: null }, { label: 'Abschließen', primary: true, value: 'ok' }]);
     if (ok !== 'ok') return;
     run(bDone, () => order('abschliessen', { datei: docs[+sel.value].name }), IS_KOLLEGEN ? 'Abgeschlossen: Der Erwartungshorizont steht jetzt in der Leistung (Aufgaben und Punkte).' : 'Übergeben. Danach im Fach „Korrekturen holen“ – dort steht der Erwartungshorizont zum Holen bereit.');
@@ -6036,7 +6036,7 @@ async function mkDialog(tab, col) {
     h('div', { class: 'exrow' }, field('Klassenstufe', inStufe), field('Anspruch', inAnspr)),
     (S.settings.schule || {}).land ? null : h('p', { class: 'hint' }, 'Tipp: In den Einstellungen unter „Meine Schule“ Bundesland und Schulform eintragen, dann passen Lehrplan und Operatoren.'),
     h('div', { class: 'exrow' }, field('Dauer', inDauer), field('Gesamtpunkte (freiwillig)', inPunkte)),
-    h('p', { class: 'hint' }, 'Gesamtpunkte nur angeben, wenn eine bestimmte Punktzahl gewünscht ist. Sonst richtet die KI die Punkte nach der Dauer (etwa 1–1,5 Punkte je Minute).'),
+    h('p', { class: 'hint' }, 'Gesamtpunkte nur angeben, wenn eine bestimmte Punktzahl gewünscht ist. Sonst richtet Korrifix die Punkte nach der Dauer (etwa 1–1,5 Punkte je Minute).'),
     diffBox, field('Wünsche', inWunsch),
     h('div', { class: 'exrow' }, bMake), msg,
     h('h3', { class: 'sec low' }, 'Fassungen'), fileMsg, fileBox,
@@ -6123,7 +6123,7 @@ async function kiGo() {
       document.addEventListener('visibilitychange', mark);
       try {
         // Nur genau die Seiten senden, deren Namen beim Start abgedeckt und kontrolliert wurden.
-        if (kiSig(f.tab, x.i, f.col.id) !== x.p) throw new Error('Die Seiten haben sich geändert. Bitte über „KI prüfen lassen“ neu starten.');
+        if (kiSig(f.tab, x.i, f.col.id) !== x.p) throw new Error('Die Seiten haben sich geändert. Bitte über „Korrifix prüfen lassen“ neu starten.');
         const k = await examAskKI(f.cls, f.tab, x.st, f.col, scanPages(f.tab, x.i, f.col.id), (kiConf().key || '').trim());
         const g = kiFind(); if (!g || !g.list.some(o => o.i === x.i)) continue;
         setCell(g.tab, x.i, g.col.id + ':k', k); save(); again = 0; kiTimes.push(Date.now() - t0);
@@ -6148,7 +6148,7 @@ function kiDraw() {
   const make = () => {
     const n = f.list.length, ok = n - f.open.length, done = !f.open.length, bad = Object.values(kiJob.bad || {});
     const avg = kiTimes.length ? kiTimes.reduce((a, b) => a + b, 0) / kiTimes.length : 60000, min = Math.max(1, Math.round(f.open.length * avg / 60000));
-    const title = done ? (n === 1 ? 'Die Arbeit ist geprüft' : 'Alle ' + n + ' Arbeiten geprüft') : (kiOn ? 'KI prüft ' + f.col.name : 'Unterbrochen') + ' · ' + ok + ' von ' + n + ' fertig';
+    const title = done ? (n === 1 ? 'Die Arbeit ist geprüft' : 'Alle ' + n + ' Arbeiten geprüft') : (kiOn ? 'Korrifix prüft ' + f.col.name : 'Unterbrochen') + ' · ' + ok + ' von ' + n + ' fertig';
     const sub = done ? 'Vorschläge bitte noch ansehen' : kiOn ? (kiStop ? 'Wird nach dieser Arbeit angehalten …' : 'noch etwa ' + min + (min === 1 ? ' Minute' : ' Minuten')) :
       kiJob.msg || (bad.length ? 'Nicht geklappt – ' + bad.join(' · ') : 'Die fertigen Ergebnisse sind gespeichert');
     const btn = done ? h('button', { type: 'button', class: 'primary', onclick: () => {
@@ -6181,18 +6181,18 @@ async function kiBatch(cls, tab) {
       const withPages = () => cls.students.filter(s => scanPages(tab, s.id, col.id).length);
       const open = () => withPages().filter(s => examBare(cls, tab, col) || !kiHas(tab, s.id, col));
       const st = h('span', { class: 'hint' });
-      const btn = h('button', { type: 'button', class: 'primary' }, 'KI prüfen lassen');
+      const btn = h('button', { type: 'button', class: 'primary' }, 'Korrifix prüfen lassen');
       const show = () => {
         const n = withPages().length, o = open().length;
         st.textContent = !col.exam ? 'Zuerst in der Leistung „Leistung korrigieren“ einschalten und den Erwartungshorizont anlegen.' :
-          n + ' von ' + cls.students.length + ' Arbeiten gescannt · ' + (o ? o + ' noch ohne KI-Vorschlag' : 'alle mit KI-Vorschlag');
+          n + ' von ' + cls.students.length + ' Arbeiten gescannt · ' + (o ? o + ' noch ohne Korrifix-Vorschlag' : 'alle mit Korrifix-Vorschlag');
         btn.disabled = kiOn || !col.exam || !col.exam.tasks.length || !o;
       };
       btn.addEventListener('click', async () => {
         const list = open(); if (!list.length) return;
         if (kiOn || !await maskDialog(cls, tab, col, list) || kiOn) return;
         if (examBare(cls, tab, col)) {
-          btn.disabled = true; st.textContent = 'Die KI liest zuerst die Aufgaben aus der Musterlösung …';
+          btn.disabled = true; st.textContent = 'Korrifix liest zuerst die Aufgaben aus der Musterlösung …';
           try { await examEnsureTasks(cls, tab, col, key); } catch (e) { st.textContent = e.message; btn.disabled = false; return; }
           render();
         }
@@ -6215,8 +6215,8 @@ async function kiBatch(cls, tab) {
   drawAccept();
   const upd = () => { shows.forEach(f => f()); drawAccept(); };
   document.addEventListener('kirun', upd);
-  const p = dlg('Korrektur', h('div', {}, h('div', { class: 'kibar kislot', hidden: true }), h('h3', { class: 'sec' }, 'KI vorkorrigieren lassen'), runBox,
-    h('p', { class: 'hint' }, 'Während die KI prüft, lässt sich dieses Fenster schließen und im Pultbuch weiterarbeiten. Das Pultbuch selbst bitte offen lassen.'),
+  const p = dlg('Korrektur', h('div', {}, h('div', { class: 'kibar kislot', hidden: true }), h('h3', { class: 'sec' }, 'Von Korrifix vorkorrigieren lassen'), runBox,
+    h('p', { class: 'hint' }, 'Während Korrifix prüft, lässt sich dieses Fenster schließen und im Pultbuch weiterarbeiten. Das Pultbuch selbst bitte offen lassen.'),
     h('h3', { class: 'sec low' }, 'Punkte und Noten übernehmen'), acceptBox), [{ label: 'Schließen', value: null }]);
   kiDraw();
   p.then(() => document.removeEventListener('kirun', upd));
