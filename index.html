@@ -510,9 +510,8 @@ dialog.exfulldlg::backdrop { background: var(--panel); }
 .exfull.editing .exedtop { display: flex; order: -1; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; justify-content: space-between; align-items: center; }
 .exedtop > * { pointer-events: auto; }
 .exedl { display: flex; align-items: center; gap: 10px; }
-.exedpill { display: flex; gap: 4px; padding: 3px; border-radius: 24px; background: rgba(60, 60, 67, .72); }
-.exedtop .iconbtn { background: rgba(60, 60, 67, .72); color: #fff; border: 0; }
-.exedpill .iconbtn { background: transparent; }
+.exedpill { display: flex; gap: 10px; }   /* Rückgängig/Wiederholen wie im Korrekturfenster: einzelne runde Knöpfe (Symbole einheitlich, 09.12.2026) */
+.exedtop .iconbtn { box-shadow: 0 2px 8px rgba(0,0,0,.15); }
 .exedtop .iconbtn:disabled { opacity: .45; }
 .exedtop .exeddone { background: #fff; color: #1d2422; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
 /* Stiftleiste schwebt über dem Blatt; unten bekommt das Blatt so viel Leerraum, dass die letzte Zeile ganz nach oben gescrollt frei steht */
@@ -578,6 +577,8 @@ html, body, * { scrollbar-width: none; }   /* Bildlaufleisten nirgends zeigen �
 @media (pointer: coarse) { .exgrip { width: 30px; height: 30px; margin: -15px 0 0 -15px; } }
 .extool { position: absolute; pointer-events: auto; display: flex; gap: 4px; transform: translate(6px, -100%); background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 3px; box-shadow: 0 2px 8px rgba(0,0,0,.18); z-index: 2; }
 .extool button { min-width: 36px; height: 36px; }
+.extool.flip { transform: translate(calc(-100% - 6px), -100%); }
+.extool.below { transform: translate(0, 6px); }
 .handgrid { display: grid; gap: 6px; }
 .handrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .handrow b { width: 2.6em; flex: none; text-align: center; }
@@ -1339,6 +1340,7 @@ ICONS.chat = '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 
 ICONS.jup = '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>';
 ICONS.jdown = '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>';
 ICONS.redo ='<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>';
+ICONS.pen = '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>';
 ICONS.inbox ='<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>';
 function iconBtn(name, label, onclick) {
   const b = h('button', { type: 'button', class: 'iconbtn', title: label, 'aria-label': label, onclick });
@@ -5190,14 +5192,19 @@ function examDialog(cls, tab, st, col) {
           box.addEventListener('pointermove', mv); box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
         });
         if (!isSel) return [box];
-        const tool = h('div', { class: 'extool', style: 'left:' + pct(Math.min(it.x + it.w, 0.9)) + ';top:' + pct(it.y) },
-          it.edit ? h('button', { type: 'button', title: 'Ändern', onclick: async e => { e.stopPropagation(); await it.edit(); changed(); } }, '✎') : null,
+        // Leiste rechts neben der Anmerkung; reicht der Platz nicht, links davor, sonst darunter – nie über den Blattrand (Wunsch 09.12.2026)
+        const tw = (it.edit ? 84 : 44) / Math.max(1, cv.getBoundingClientRect().width || 300);
+        const where = it.x + it.w + tw <= 0.99 ? { cls: '', s: 'left:' + pct(it.x + it.w) + ';top:' + pct(it.y) }
+          : it.x - tw >= 0.01 ? { cls: ' flip', s: 'left:' + pct(it.x) + ';top:' + pct(it.y) }
+          : { cls: ' below', s: 'left:' + pct(Math.max(0.01, Math.min(it.x, 0.99 - tw))) + ';top:' + pct(it.y + it.h) };
+        const tool = h('div', { class: 'extool' + where.cls, style: where.s },
+          it.edit ? iconBtn('pen', 'Ändern', async e => { e.stopPropagation(); await it.edit(); changed(); }) : null,
           iconBtn('trash', 'Entfernen', () => { it.del(); sel = null; changed(); }));
         tool.addEventListener('pointerdown', e => e.stopPropagation());
         // Griffe links und rechts: ziehen = Schrift im festen Verhältnis größer oder kleiner
         const grips = it.scale ? [-1, 1].map(side => {
           const gp = h('div', { class: 'exgrip', title: 'Ziehen: größer oder kleiner', 'aria-label': 'Größe ändern',
-            style: 'left:' + pct(side < 0 ? it.x : it.x + it.w) + ';top:' + pct(it.y + it.h / 2) });
+            style: 'left:' + pct(side < 0 ? Math.max(0.03, it.x) : Math.min(0.97, it.x + it.w)) + ';top:' + pct(it.y + it.h / 2) });   // am Blattrand nach innen rücken
           gp.addEventListener('pointerdown', ev => {
             ev.preventDefault(); ev.stopPropagation();
             try { gp.setPointerCapture(ev.pointerId); } catch (x) {}
