@@ -461,6 +461,8 @@ input.expts.bad, .exam input.grade.bad { outline: 2px solid var(--bad); }
 .exkibar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .exki { font-size: 13px; background: var(--soft); border-radius: 8px; padding: 6px 8px; margin-top: 6px; display: flex; gap: 8px; align-items: flex-start; }
 .exki span:first-child { flex: 1; }
+.exnext { font-size: 13px; margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: var(--soft); }
+.exnext.warn { background: #fdf1d6; color: #6b4a00; }
 .exki.unsure { background: #fff3d6; }
 .exexp summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .exexp div { white-space: pre-wrap; font-size: 13px; padding: 4px 0; }
@@ -3827,6 +3829,15 @@ function examGrade(ex, sum) {
   return g + (r >= 2 / 3 && g > 1 ? '+' : r < 1 / 3 && g < 6 ? '-' : '');
 }
 
+/* Nächstbessere ganze Note und wie viele Punkte (in Viertelschritten) dafür fehlen. */
+function examNextGrade(ex, sum) {
+  const max = examMax(ex), key = ex.key || EXAM_KEY;
+  if (sum == null || !max) return null;
+  const g = parseInt(examGrade(ex, sum), 10); if (!(g > 1)) return null;
+  const need = Math.ceil(key[g - 2] * max / 100 * 4 - 1e-9) / 4 - sum;
+  return need > 0 ? { g: g - 1, from: g, need } : null;
+}
+
 /* Differenzierte Arbeiten: bis zu 3 Stufen (z. B. leicht, mittel, schwer), je Aufgabe wählt der Schüler eine.
    ex.diff.levels = [{ name, best }] von leicht nach schwer; best = beste Note, die man nur mit dieser Stufe erreichen kann.
    Die oberste Stufe hat die vollen Höchstpunkte (t.max), darunter t.lmax[i]. Die Note bezieht sich immer auf die volle Punktzahl.
@@ -4441,7 +4452,7 @@ async function scanBlobUrl(name) {
 }
 
 const EXAM_SYSTEM = `Du hilfst einer Lehrkraft beim Korrigieren einer schriftlichen Klausur. Du bekommst die Aufgabenstellung, den Erwartungshorizont (Aufgaben A1, A2 … mit Höchstpunkten und erwarteter Lösung) und die gescannten Seiten einer handschriftlichen Schülerarbeit.
-- Lies die Handschrift sorgfältig, auch Durchgestrichenes und Randnotizen. Bewerte jede Aufgabe nach dem gedruckten Arbeitsauftrag und dem Erwartungshorizont. Punkte in Viertel- oder halben Schritten, nie mehr als die Höchstpunkte.
+- Lies die Handschrift sorgfältig, auch Durchgestrichenes und Randnotizen. Bewerte jede Aufgabe nach dem gedruckten Arbeitsauftrag und dem Erwartungshorizont. Punkte in halben Schritten (keine Viertelpunkte – die vergibt nur die Lehrkraft), nie mehr als die Höchstpunkte.
 - Rechenaufgaben: Zwischenschritte zählen. Gib Teilpunkte für jeden richtigen Schritt, auch wenn das Endergebnis falsch ist. Folgefehler: Wer mit einem falschen Zwischenergebnis richtig weiterrechnet, verliert nur beim ersten Fehler Punkte. Stehen im Erwartungshorizont Punkte je Schritt, halte dich genau daran.
 - Begründung je Aufgabe: ein kurzer Satz auf Deutsch – was richtig ist, was fehlt oder falsch ist. Fehlt die Aufgabe, schreib das.
 - Fehlt eine Aufgabe oder Teilaufgabe ganz (nichts hingeschrieben): 0 Punkte, genau EINE Markierung t = "f" mit „richtig“ = "Aufgabe fehlt" dort, wo die Antwort hätte stehen müssen (im Antwortfeld bzw. Kästchenbereich dieser Teilaufgabe), nie auf gedrucktem Text – keine Lösungen hinschreiben, keine weiteren Markierungen dazu.
@@ -4787,7 +4798,8 @@ function examFromKI(ex, pages, obj, inks) {
     if (!t) continue;
     const li = LVs && Number.isInteger(a.stufe) && a.stufe >= 0 && a.stufe < LVs.length ? a.stufe : null;
     if (li != null) k.lv[t.id] = li;
-    const max = examTaskMax(ex, t, li), raw = Math.round((+a.punkte || 0) * 4) / 4;
+    // Korrifix gibt halbe Punkte; Viertelpunkte entscheidet die Lehrkraft (Wunsch 09.12.2026). Zwischenwerte zur nächsten halben Zahl, bei ,25/,75 abwärts.
+    const q = Math.round((+a.punkte || 0) * 4) / 4, max = examTaskMax(ex, t, li), raw = Math.ceil(q * 2 - 0.5) / 2;
     const why = String(a.begruendung || '');
     if (seen[t.id]) {   // dieselbe Aufgabe zweimal (z. B. Teile a und b): zusammenzählen, aber prüfen lassen
       const sum = k.p[t.id] + raw;
@@ -4797,7 +4809,7 @@ function examFromKI(ex, pages, obj, inks) {
     }
     seen[t.id] = true;
     k.p[t.id] = Math.max(0, Math.min(max, raw));
-    k.w[t.id] = why; k.u[t.id] = !!a.unsicher;
+    k.w[t.id] = why + (q !== raw && q <= max ? ' (Korrifix sah ' + fmtP(q) + ' P.; einen Viertelpunkt kannst du selbst geben)' : ''); k.u[t.id] = !!a.unsicher;
     if (raw > max) { k.u[t.id] = true; k.w[t.id] += ' (Korrifix wollte ' + fmtP(raw) + ' P. geben, mehr als möglich)'; }
     const pl = place(a.ort); if (pl) k.pos[t.id] = pl;
   }
@@ -4949,11 +4961,20 @@ function examDialog(cls, tab, st, col) {
   const taskBox = h('div', {}), pageBox = h('div', { class: 'expages' });
   const canvases = [];
   const grade = () => examGrade(ex, examSum(ex, d));
+  // Knapp unter der nächsten Note (höchstens 1 Punkt): Hinweis, damit die Lehrkraft gezielt nach Punkten suchen kann –
+  // besonders, um eine 5 oder 6 auf eine 4 zu heben. Viertelpunkte entscheidet sie selbst (Wunsch 09.12.2026).
+  const nextHint = (sum, max) => {
+    if (sum == null || !max || !ex.tasks.every(t => d.p[t.id] != null)) return null;
+    const n = examNextGrade(ex, sum); if (!n || n.need > 1) return null;
+    return h('div', { class: 'exnext' + (n.g === 4 && n.from >= 5 ? ' warn' : '') },
+      'Bis zur Note ' + n.g + ' fehlen nur ' + fmtP(n.need) + ' P.' + (n.need % 0.5 ? ' (mit Viertelpunkt)' : '') + ' – vielleicht findest du sie noch.');
+  };
   const paintHead = () => {
     const sum = examSum(ex, d), max = examMax(ex), g = grade(), cell = getCell(tab, st.id, col.id);
     head.replaceChildren(...[h('b', {}, sum == null ? 'Noch keine Punkte' : fmtP(sum) + ' / ' + fmtP(max) + ' Punkte'),
       sum != null && max ? h('span', {}, ' · ' + Math.round(sum / max * 100) + ' % · Vorschlag Note ' + g) : null,
-      h('span', { class: 'hint' }, cell ? ' · eingetragen: ' + cell.v : ' · noch keine Note eingetragen')].filter(Boolean));
+      h('span', { class: 'hint' }, cell ? ' · eingetragen: ' + cell.v : ' · noch keine Note eingetragen'),
+      nextHint(sum, max)].filter(Boolean));
     if (document.activeElement !== gradeIn) gradeIn.value = g;
     gradeBtn.textContent = 'Note eintragen';
     gradeBtn.disabled = !g && !gradeIn.value;
