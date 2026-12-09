@@ -4773,18 +4773,39 @@ function examFromKI(ex, pages, obj, inks) {
   const place = o => { const p = pages[Math.max(0, Math.min(pages.length - 1, (o && o.seite || 1) - 1))]; return p ? { pg: p.key, x: cl(o.x), y: cl(o.y) } : null; };
   const k = { p: {}, w: {}, u: {}, pos: {}, g: String(obj.rueckmeldung || ''), at: nowIso() };
   const LVs = examLevels(ex); if (LVs) k.lv = {};
+  // Welche Aufgabe meint die KI? „A3“ = dritte Aufgabe; sonst der Name („1c“, „Aufgabe 1c“); erst zuletzt die erste Zahl.
+  // (Test 09.12.2026: „1c“ landete sonst bei der ersten Aufgabe, „2“ bei der zweiten statt bei Aufgabe 2.)
+  const norm = s => String(s || '').toLowerCase().replace(/^\s*(aufgabe|aufg\.?|nr\.?)\s*/, '').replace(/[\s.)]/g, '');
+  const taskFor = s => {
+    const a = /^\s*a\s*(\d+)\s*$/i.exec(String(s || '')); if (a) return ex.tasks[+a[1] - 1] || null;
+    const n = norm(s), byName = n && ex.tasks.find(t => norm(t.name) === n); if (byName) return byName;
+    const m = /(\d+)/.exec(String(s || '')); return m && ex.tasks[+m[1] - 1] || null;
+  };
+  const seen = {};
   for (const a of obj.aufgaben || []) {
-    const m = /(\d+)/.exec(String(a.aufgabe)), t = m && ex.tasks[+m[1] - 1];
+    const t = taskFor(a.aufgabe);
     if (!t) continue;
     const li = LVs && Number.isInteger(a.stufe) && a.stufe >= 0 && a.stufe < LVs.length ? a.stufe : null;
     if (li != null) k.lv[t.id] = li;
-    k.p[t.id] = Math.max(0, Math.min(examTaskMax(ex, t, li), Math.round((+a.punkte || 0) * 4) / 4));
-    k.w[t.id] = String(a.begruendung || ''); k.u[t.id] = !!a.unsicher;
+    const max = examTaskMax(ex, t, li), raw = Math.round((+a.punkte || 0) * 4) / 4;
+    const why = String(a.begruendung || '');
+    if (seen[t.id]) {   // dieselbe Aufgabe zweimal (z. B. Teile a und b): zusammenzählen, aber prüfen lassen
+      const sum = k.p[t.id] + raw;
+      k.p[t.id] = Math.max(0, Math.min(max, sum));
+      k.w[t.id] = (k.w[t.id] ? k.w[t.id] + ' | ' : '') + why + (sum > max ? ' (zusammen mehr als möglich, auf ' + fmtP(max) + ' P. begrenzt)' : ''); k.u[t.id] = true;
+      continue;
+    }
+    seen[t.id] = true;
+    k.p[t.id] = Math.max(0, Math.min(max, raw));
+    k.w[t.id] = why; k.u[t.id] = !!a.unsicher;
+    if (raw > max) { k.u[t.id] = true; k.w[t.id] += ' (Korrifix wollte ' + fmtP(raw) + ' P. geben, mehr als möglich)'; }
     const pl = place(a.ort); if (pl) k.pos[t.id] = pl;
   }
+  // Aufgaben, die Korrifix nicht bewertet hat: keine stillen 0 Punkte, sondern gelb melden
+  for (const t of ex.tasks) if (!seen[t.id]) { k.u[t.id] = true; k.w[t.id] = 'Korrifix hat diese Aufgabe nicht bewertet – bitte selbst Punkte eintragen.'; }
   const sp = place(obj.summe_ort); if (sp) k.pos.sum = sp;
   // Haken / f / ff / ? je Teilantwort und Rechtschreibung – wie bei der Korrektur am Laptop
-  const taskOf = s => { const m = /(\d+)/.exec(String(s || '')), t = m && ex.tasks[+m[1] - 1]; return t ? t.id : null; };
+  const taskOf = s => { const t = taskFor(s); return t ? t.id : null; };
   const own = {};   // Markierungen je Aufgabe (zum Abgleich mit den Punkten)
   k.m = (obj.markierungen || []).map(e => { const q = place(e); if (!q) return null;
     const t = ['f', 'ff', 'q'].includes(e.t) ? e.t : 'r', id = taskOf(e.aufgabe);
@@ -4960,7 +4981,7 @@ function examDialog(cls, tab, st, col) {
       const pin = h('button', { type: 'button', class: 'expin' + (d.pos[t.id] ? ' on' : '') + (placing === t.id ? ' active' : ''), title: 'Stelle auf dem Scan wählen',
         onclick: () => { placing = placing === t.id ? null : t.id; drawTasks(); } }, '📍');
       const kp = k && k.p[t.id] != null ? k.p[t.id] : null;
-      const kiRow = kp == null ? null : h('div', { class: 'exki' + (k.u[t.id] ? ' unsure' : '') },
+      const kiRow = kp == null ? (k && k.u && k.u[t.id] && k.w[t.id] ? h('div', { class: 'exki unsure' }, h('span', {}, k.w[t.id])) : null) : h('div', { class: 'exki' + (k.u[t.id] ? ' unsure' : '') },
         h('span', {}, 'Vorschlag: ' + fmtP(kp) + ' P.' + (k.u[t.id] ? ' (unsicher)' : '') + ' – ' + (k.w[t.id] || '')),
         d.p[t.id] === kp ? h('span', { class: 'hint' }, '✓') : h('button', { type: 'button', onclick: () => { take(t.id); } }, 'übernehmen'));
       return h('div', { class: 'extask' },
@@ -5536,7 +5557,7 @@ function examPending(cls, tab, col) {
    Note nach Notenschlüssel. Was die Lehrkraft schon selbst eingetragen hat, bleibt unverändert. Rückgängig möglich. */
 function examAcceptAll(cls, tab, col) {
   const before = [];
-  let ns = 0, ng = 0;
+  let ns = 0, ng = 0, open = 0;
   for (const st of examPending(cls, tab, col)) {
     const k = getCell(tab, st.id, col.id + ':k').v, pc = getCell(tab, st.id, col.id + ':p'), cg = getCell(tab, st.id, col.id);
     before.push({ sid: st.id, p: pc ? examCopy(pc.v) : null, g: cg ? cg.v : null });
@@ -5553,10 +5574,13 @@ function examAcceptAll(cls, tab, col) {
     } else if (!(d.m && d.m.length) && (k.m || []).length) {   // Punkte schon übernommen: nur Haken/f nachtragen
       d.m = examCopy(k.m); setCell(tab, st.id, col.id + ':p', examCopy(d)); ns++;
     }
-    if (!cg) { const g = examGrade(col.exam, examSum(col.exam, d)); if (g) { setCell(tab, st.id, col.id, g); ng++; } }
+    // Note nur, wenn jede Aufgabe Punkte hat – sonst zählte eine unbewertete Aufgabe still als 0 (Test 09.12.2026)
+    const full = col.exam.tasks.every(t => d.p && d.p[t.id] != null);
+    if (!cg && !full) open++;
+    if (!cg && full) { const g = examGrade(col.exam, examSum(col.exam, d)); if (g) { setCell(tab, st.id, col.id, g); ng++; } }
   }
   save(); render();
-  undoBar(ns + ' Korrekturen und ' + ng + ' Noten übernommen', () => {
+  undoBar(ns + ' Korrekturen und ' + ng + ' Noten übernommen' + (open ? ', ' + open + ' ohne Note (Aufgabe nicht bewertet)' : ''), () => {
     before.forEach(b => { setCell(tab, b.sid, col.id + ':p', b.p); setCell(tab, b.sid, col.id, b.g); });
     save(); render();
   });
