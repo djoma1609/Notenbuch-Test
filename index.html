@@ -309,7 +309,8 @@ dialog.scanner::backdrop { background: #111; }
 .sc-view { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
 .sc-view video, .sc-view .sc-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .sc-over { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.sc-h { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; border: 3px solid #fff; background: rgba(62, 211, 154, .45); touch-action: none; }
+.sc-loupe { position: absolute; width: 128px; height: 128px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, .5); pointer-events: none; z-index: 2; }
+.sc-h { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; border: 3px solid #fff; background: rgba(62, 211, 154, .45); touch-action: none; z-index: 3; }
 .sc-shot { width: 70px; height: 70px; padding: 0; border-radius: 50%; border: 4px solid #fff; background: #fff; box-shadow: inset 0 0 0 3px #111; }
 .sc-bot button:not(.primary):not(.sc-shot) { background: rgba(255, 255, 255, .16); border-color: rgba(255, 255, 255, .35); color: #fff; }
 .sc-info { flex: 1 1 100%; text-align: center; font-size: 13.5px; opacity: .85; min-height: 1.2em; }
@@ -539,7 +540,18 @@ dialog.exfulldlg::backdrop { background: var(--panel); }
 .mknote ul { margin: 0 0 6px; padding-left: 20px; }
 .mknote li { margin: 2px 0; }
 .mknote p { margin: 4px 0; white-space: pre-wrap; }
-.mkbtns { flex-wrap: wrap; }
+.mkbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mkbtns button { flex: 1 1 200px; }
+.exrow[hidden], .mkbtns[hidden] { display: none; }
+button.mkgo { display: block; width: 100%; margin: 2px 0 14px; }
+button.filelink { text-align: left; background: none; border: none; padding: 6px 0; color: inherit; font: inherit; min-height: 44px; cursor: pointer; }
+button.filelink b { text-decoration: underline; text-decoration-color: rgba(0, 0, 0, .25); text-underline-offset: 3px; }
+.docprev { background: #fff; color: #111; border: 1px solid #ddd; border-radius: 8px; padding: 14px 16px; font-size: 15px; overflow-x: auto; }
+.docprev p, .docprev h4 { margin: 0 0 6px; }
+.docprev h4 { font-size: 16px; margin-top: 10px; }
+.docprev table { border-collapse: collapse; width: 100%; margin: 6px 0 10px; }
+.docprev td { border: 1px solid #bbb; padding: 4px 6px; vertical-align: top; }
+.docprev img { max-width: 100%; height: auto; display: block; margin: 4px 0; }
 .exnavgap { width: 28px; }
 html, body, * { scrollbar-width: none; }   /* Bildlaufleisten nirgends zeigen – gescrollt wird trotzdem */
 ::-webkit-scrollbar { display: none; }
@@ -849,7 +861,7 @@ function dlg(title, content, actions) {
     document.body.append(d);
     d.showModal();
     dlgJump(d);
-    const f = d.querySelector('input[type=text], input[type=password], textarea');
+    const f = !actions.noFocus && d.querySelector('input[type=text], input[type=password], textarea');
     if (f) { f.focus(); f.select(); } else d.focus();
   });
 }
@@ -1561,7 +1573,7 @@ function schuleFields() {
 function saveSchule(v) { S.settings.schule = v; S.settings.m = nowIso(); save(); }
 async function schuleDialog() {
   const f = schuleFields();
-  const r = await dlg('Meine Schule', h('div', {}, h('p', { class: 'hint' }, 'Danach richtet Korrifix Überprüfungen aus: Lehrplan, Operatoren und Anforderungsbereiche deines Landes, passend zur Schulform.'), f.el),
+  const r = await dlg('Meine Schule', h('div', {}, h('p', { class: 'hint' }, 'Danach richtet Korrifix Leistungen aus: Lehrplan, Operatoren und Anforderungsbereiche deines Landes, passend zur Schulform.'), f.el),
     [{ label: 'Abbrechen', value: null }, { label: 'Übernehmen', primary: true, fn: () => f.read() }]);
   if (r) saveSchule(r);
 }
@@ -1583,7 +1595,7 @@ async function intro() {
     },
     () => {
       const sf = schuleFields(), old = JSON.stringify(sf.read());
-      return { t: 'Meine Schule', el: [h('p', {}, 'Danach richtet Korrifix Überprüfungen aus: Lehrplan, Operatoren und Anforderungsbereiche deines Landes, passend zur Schulform.'), sf.el],
+      return { t: 'Meine Schule', el: [h('p', {}, 'Danach richtet Korrifix Leistungen aus: Lehrplan, Operatoren und Anforderungsbereiche deines Landes, passend zur Schulform.'), sf.el],
         save: () => { if (JSON.stringify(sf.read()) !== old) saveSchule(sf.read()); } };
     },
     // Handy und iPad: Home-Bildschirm, Laptop: Favoritenleiste
@@ -1592,7 +1604,7 @@ async function intro() {
         : 'Auf iPad und Handy legst du es stattdessen auf den Home-Bildschirm. Wie das geht, steht dort an dieser Stelle.')] }),
     IS_KOLLEGEN ? () => {
       const kc = h('input', { type: 'text', value: kiConf().key || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-      return { t: 'Korrifix freischalten', el: [h('p', {}, 'Mit Korrifix können Überprüfungen vorbereitet und korrigiert sowie Noten aus freien Sätzen eingetragen werden. Sie macht nur Vorschläge, du entscheidest. Der Code ist in deiner Einladung enthalten.'), field('Korrifix-Zugangscode', kc)],
+      return { t: 'Korrifix freischalten', el: [h('p', {}, 'Mit Korrifix können Leistungen vorbereitet und korrigiert sowie Noten aus freien Sätzen eingetragen werden. Sie macht nur Vorschläge, du entscheidest. Der Code ist in deiner Einladung enthalten.'), field('Korrifix-Zugangscode', kc)],
         save: () => { const v = kc.value.trim(); if (v !== (kiConf().key || '')) { try { localStorage.setItem(KI_KEY, JSON.stringify(Object.assign({}, kiConf(), { on: !!v, key: v }))); } catch (e) {} } } };
     } : null,
     () => {   // Eigene Schrift ist freiwillig; fehlende Zeichen setzt handText in einer Ersatzschrift.
@@ -1641,7 +1653,8 @@ async function tour() {
     ['#classTabs', 'Klassen', 'Deine Klassen. „+ Klasse“ legt eine neue an, lange drücken ändert die Reihenfolge.'],
     ['nav.tabs.sub', 'Schüler und Fächer', 'Je Klasse: der Reiter „Schüler“ und deine Fächer. Mit „+“ kommt ein Fach oder eine Liste dazu.'],
     ['.bar .seg', 'Halbjahr und Jahr', 'Umschalten zwischen 1. Halbjahr, 2. Halbjahr und Jahresnote. Lange drücken verdeckt die Noten (z. B. am Beamer).'],
-    ['button[aria-label="Neue Leistung"]', 'Neue Leistung', 'Eine Klassenarbeit, ein Test oder eine mündliche Note. Unter „Leistung bearbeiten“ geht es zu Scans, Korrektur und „Überprüfung erstellen“.'],
+    ['button[aria-label="Neue Leistung"]', 'Neue Leistung', 'Eine Klassenarbeit, ein Test oder eine mündliche Note. Gleich beim Anlegen lässt sich mit „Leistung erstellen“ die Arbeit von Korrifix entwerfen.'],
+    ['th .colbtn', 'Leistung', 'Antippen: Leistung bearbeiten (Scans, Korrektur, „Leistung erstellen“). Lange drücken: Leistung löschen.'],
     ['button[aria-label^="Schnelleingabe"]', 'Schnelleingabe', 'Noten tippen oder diktieren, z. B. „Lena 2, Tom 3+“. Mit Korrifix versteht sie auch freiere Sätze.'],
     ['button[aria-label^="Klausuren von Korrifix"], button[aria-label^="Korrektur anstoßen"]', 'Korrektur', 'Gescannte Arbeiten von Korrifix vorkorrigieren lassen und Vorschläge übernehmen. Eingetragen wird nur, was du bestätigst.'],
     ['#drawerTab', 'Einstellungen', 'Hier sind Abgleich, Sicherung, Meine Schule, Meine Handschrift, Korrifix und dieser Rundgang.'],
@@ -1994,7 +2007,7 @@ function kiDevice() {
 function kiPurpose(system) {
   const s = String(system || '');
   return s.startsWith(EXAM_SYSTEM.slice(0, 60)) ? 'Arbeiten korrigieren' : s.startsWith(EXAM_READ_SYSTEM.slice(0, 60)) ? 'Musterlösung lesen' :
-    s.startsWith(KI_SYSTEM.slice(0, 60)) ? 'Noten aus Sätzen eintragen' : 'Überprüfung erstellen';
+    s.startsWith(KI_SYSTEM.slice(0, 60)) ? 'Noten aus Sätzen eintragen' : 'Leistung erstellen';
 }
 function kiCount(body, u) {
   if (!u) return;
@@ -2634,8 +2647,9 @@ function renderGrades(panel, cls, tab) {
   };
   const thead = h('thead', {}, h('tr', {},
     nameHead(),
-    cols.map(col => h('th', {}, h('button', { class: 'colbtn', title: 'Leistung bearbeiten', onclick: () => editColumn(tab, col, view) },
-      col.name, h('small', {}, catName(col.catId) + (col.factor !== 1 ? ' · ×' + String(col.factor).replace('.', ',') : '') + (col.sign ? ' · Unterschrift' : '') + (col.exam ? ' · ' + fmtP(examMax(col.exam)) + ' P.' : '')), createdNote(col)))),
+    cols.map(col => h('th', {}, longPress(h('button', { class: 'colbtn', title: 'Antippen: Leistung bearbeiten · Lange drücken: löschen' },
+      col.name, h('small', {}, catName(col.catId) + (col.factor !== 1 ? ' · ×' + String(col.factor).replace('.', ',') : '') + (col.sign ? ' · Unterschrift' : '') + (col.exam ? ' · ' + fmtP(examMax(col.exam)) + ' P.' : '')), createdNote(col)),
+      () => editColumn(tab, col, view), () => holdColumn(tab, col, view)))),
     defs.map(d => h('th', { class: d.final ? 'final' : 'calc' }, d.label, d.sub ? h('small', {}, d.sub) : null))));
   const shown = shownStudents(cls);
   const tbody = h('tbody', {}, shown.map(st => {
@@ -2746,40 +2760,52 @@ async function editColumn(tab, col, view) {
   const exam = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!(col && col.exam) });
   const actions = [
     { label: 'Abbrechen', value: null },
-    { label: isNew ? 'Anlegen' : 'Speichern', primary: true, fn: () => (name.value.trim() && +factor.value > 0) ? 'ok' : KEEP }
+    { label: isNew ? 'Anlegen' : 'Speichern', primary: true, fn: () => (name.value.trim() && +factor.value > 0) ? 'ok' : (goMk = false, KEEP) }
   ];
-  if (!isNew) actions.unshift({ label: 'Leistung löschen', cls: 'danger left', value: 'del' });
-  if (!isNew) actions.unshift({ label: 'Überprüfung erstellen', value: 'mk' });   // steht über „Leistung löschen“
+  actions.noFocus = true;   // keine Tastatur beim Öffnen, erst Überblick (Wunsch der Lehrkraft, 09.12.2026)
   if (!isNew && col.exam) actions.push({ label: 'Erwartungshorizont bearbeiten', value: 'exam' });
+  // „Leistung erstellen“ direkt unter „Leistung korrigieren“, auch schon beim Anlegen: speichert und öffnet dann das Fenster.
+  let goMk = false;
+  const mkBtn = h('button', { type: 'button', class: 'mkgo', onclick: e => { goMk = true; e.target.closest('form').requestSubmit(); } }, 'Leistung erstellen');
   const r = await dlg(isNew ? 'Neue Leistung' : 'Leistung bearbeiten',
     h('div', {}, field('Bezeichnung', name),
       field('Zählt zu (z. B. ein Referat zu den Klassenarbeiten)', cat),
       h('label', { class: 'switchrow' }, h('span', {}, 'Unterschrift abhaken', h('small', {}, 'Je Schüler einen Haken setzen, sobald die Unterschrift vorliegt')), sign),
       h('label', { class: 'switchrow' }, h('span', {}, 'Scans ablegen', h('small', {}, 'Je Schüler die fotografierte Arbeit ablegen (liegt in deinem OneDrive)')), scan),
       h('label', { class: 'switchrow' }, h('span', {}, 'Leistung korrigieren', h('small', {}, 'Erwartungshorizont mit Aufgaben und Punkten, Note nach Notenschlüssel; Korrifix kann die Scans vorab prüfen')), exam),
+      mkBtn,
       field('Halbjahr', half),
       field('Gewichtung innerhalb des Bereichs (z. B. 2 = zählt doppelt)', factor)), actions);
   if (!r) return;
   if (r === 'exam') return editExam(tab, col);
-  if (r === 'mk') return mkDialog(tab, col);
-  if (r === 'del') {
-    const scans = scanNames(tab, (sid, k) => k.startsWith(col.id + ':d:'));
-    if (col.exam && col.exam.sol) col.exam.sol.forEach(s => scans.push(s.name));
-    if (col.mk && col.mk.mat) col.mk.mat.forEach(s => scans.push(s.name));
-    if (!await confirmDlg('Leistung löschen', '„' + col.name + '“ mit allen eingetragenen Noten' + (scans.length ? ' und ' + scans.length + ' Scan-Seiten' : '') + ' löschen?')) return;
-    tab.columns = tab.columns.filter(c => c !== col);
-    markDeleted(col.id);
-    scanForget(scans);
-    Object.values(tab.cells).forEach(cells => { for (const k of Object.keys(cells)) if (k === col.id || k.startsWith(col.id + ':')) delete cells[k]; });
-  } else if (isNew) {
+  if (isNew) {
     const nc = { id: uid(), name: name.value.trim(), catId: cat.value, half: +half.value, factor: +factor.value, sign: sign.checked, scan: scan.checked, created: nowIso(), m: nowIso() };
     tab.columns.push(nc);
+    if (goMk) { save(); render(); return mkDialog(tab, nc); }
     if (exam.checked) { save(); render(); return editExam(tab, nc); }
   } else {
     col.name = name.value.trim(); col.catId = cat.value; col.half = +half.value; col.factor = +factor.value; col.sign = sign.checked; col.scan = scan.checked; col.m = nowIso();
+    if (goMk) { save(); render(); return mkDialog(tab, col); }
     if (exam.checked && !col.exam) { save(); render(); return editExam(tab, col); }
     if (!exam.checked && col.exam && await confirmDlg('Erwartungshorizont entfernen', 'Erwartungshorizont von „' + col.name + '“ entfernen? Eingetragene Noten und Punkte bleiben.')) delete col.exam;
   }
+  save(); render();
+}
+/* Lange auf eine Leistung drücken: Fenster zum Entfernen, wie bei Klasse und Fach (Wunsch der Lehrkraft, 09.12.2026). */
+async function holdColumn(tab, col, view) {
+  const acts = [{ label: 'Abbrechen', value: null }, { label: 'Bearbeiten', value: 'edit' }, { label: 'Leistung löschen', cls: 'danger', value: 'del' }];
+  acts.noFocus = true;
+  const r = await dlg('Leistung „' + col.name + '“', h('p', { class: 'hint' }, 'Bearbeiten oder mit allen eingetragenen Noten löschen.'), acts);
+  if (r === 'edit') return editColumn(tab, col, view);
+  if (r !== 'del') return;
+  const scans = scanNames(tab, (sid, k) => k.startsWith(col.id + ':d:'));
+  if (col.exam && col.exam.sol) col.exam.sol.forEach(s => scans.push(s.name));
+  if (col.mk && col.mk.mat) col.mk.mat.forEach(s => scans.push(s.name));
+  if (!await confirmDlg('Leistung löschen', '„' + col.name + '“ mit allen eingetragenen Noten' + (scans.length ? ' und ' + scans.length + ' Scan-Seiten' : '') + ' löschen?')) return;
+  tab.columns = tab.columns.filter(c => c !== col);
+  markDeleted(col.id);
+  scanForget(scans);
+  Object.values(tab.cells).forEach(cells => { for (const k of Object.keys(cells)) if (k === col.id || k.startsWith(col.id + ':')) delete cells[k]; });
   save(); render();
 }
 
@@ -3367,10 +3393,15 @@ function sq2quad(x0, y0, x1, y1, x2, y2, x3, y3) {   // Einheitsquadrat → Vier
   }
   return (u, v) => { const w = g * u + k * v + 1; return [(a * u + b * v + x0) / w, (d * u + e * v + y0) / w]; };
 }
-/* Blatt im (kleinen) Bild finden: hell gegen dunkel trennen, größte helle Fläche, deren vier äußerste Ecken. */
-function paperQuad(img, W, H) {
+/* Blatt im (kleinen) Bild finden: hell gegen dunkel trennen, größte helle Fläche, deren vier äußerste Ecken.
+   Zuerst nur helle UND farbarme Punkte (Papier), damit heller Holzboden nicht mitzählt; reicht das nicht, ohne Farbprüfung. */
+function paperQuad(img, W, H) { return paperQuad1(img, W, H, true) || paperQuad1(img, W, H, false); }
+function paperQuad1(img, W, H, pale) {
   const d = img.data, n = W * H, gr = new Uint8Array(n), hist = new Uint32Array(256);
-  for (let i = 0; i < n; i++) { const v = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8; gr[i] = v; hist[v]++; }
+  for (let i = 0; i < n; i++) {
+    const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], v = (r * 77 + g * 150 + b * 29) >> 8, mx = Math.max(r, g, b);
+    gr[i] = pale && mx > 0 && (mx - Math.min(r, g, b)) / mx > 0.3 ? 0 : v; hist[gr[i]]++;
+  }
   let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
   let sB = 0, wB = 0, best = 0, thr = 128;
   for (let t = 0; t < 256; t++) {
@@ -3406,7 +3437,7 @@ function paperQuad(img, W, H) {
   return area > n * 0.12 ? [tl, tr, br, bl] : null;
 }
 function quadOf(cv) {   // im verkleinerten Bild suchen, in Bildpunkte des Originals umrechnen
-  const W = 240, k = W / cv.width, H = Math.max(1, Math.round(cv.height * k));
+  const W = 400, k = W / cv.width, H = Math.max(1, Math.round(cv.height * k));
   const sm = document.createElement('canvas'); sm.width = W; sm.height = H;
   const sx = sm.getContext('2d'); sx.drawImage(cv, 0, 0, W, H);
   const q = paperQuad(sx.getImageData(0, 0, W, H), W, H);
@@ -3443,16 +3474,19 @@ function docScanner(cls, tab, col, sid, opt) {
     const L = () => { const c = S.classes.find(x => x.id === cls.id) || cls; return { c, t: c.tabs.find(x => x.id === tab.id) || tab }; };
     const video = h('video', { playsinline: true, muted: true, autoplay: true });
     video.muted = true; video.srcObject = stream;
-    const over = h('canvas', { class: 'sc-over' }), still = h('canvas', { class: 'sc-still', hidden: true });
+    // Das Kamerabild wird selbst auf eine Fläche gezeichnet (nicht über das Video-Element): So liegen Bild und Rahmen
+    // immer genau übereinander, auch wenn das iPhone die Kamera gedreht meldet (Wunsch der Lehrkraft, 09.12.2026).
+    const over = h('canvas', { class: 'sc-over' }), still = h('canvas', { class: 'sc-still', hidden: true }), liveCv = h('canvas', { class: 'sc-over' });
+    const loupe = h('canvas', { class: 'sc-loupe', hidden: true });
     const hd = [0, 1, 2, 3].map(() => h('div', { class: 'sc-h', hidden: true }));
-    const view = h('div', { class: 'sc-view' }, video, still, over, ...hd);
+    const view = h('div', { class: 'sc-view' }, video, liveCv, still, over, loupe, ...hd);
     const stSel = h('select', { 'aria-label': 'Schüler' });
     const info = h('span', { class: 'sc-info' });
     const shot = h('button', { type: 'button', class: 'sc-shot', 'aria-label': 'Seite aufnehmen' });
     const next = h('button', { type: 'button' }, 'Nächster ›');
     const retake = h('button', { type: 'button', hidden: true }, 'Wiederholen');
     const take = h('button', { type: 'button', class: 'primary', hidden: true }, 'Seite übernehmen');
-    let cap = null, quad = null, mode = 'live', timer = null, busy = false;
+    let cap = null, quad = null, mode = 'live', timer = null, busy = false, raf = 0, lastQ = null, miss = 0;
     const fill = () => {
       if (opt) { stSel.hidden = true; next.hidden = true; return; }
       const { c, t } = L();
@@ -3466,37 +3500,66 @@ function docScanner(cls, tab, col, sid, opt) {
       over.width = f.bw * dpr; over.height = f.bh * dpr;
       const x = over.getContext('2d'); x.scale(dpr, dpr); x.clearRect(0, 0, f.bw, f.bh);
       if (!q) return f;
+      // Grün: ganzes Blatt erfasst (keine Ecke am Bildrand). Rosa: Blatt angeschnitten oder unsicher.
+      const m = Math.max(w, hgt) * 0.015, whole = q.every(([a, b]) => a > m && b > m && a < w - m && b < hgt - m);
       x.beginPath(); q.forEach(([a, b], i) => x[i ? 'lineTo' : 'moveTo'](f.ox + a * f.s, f.oy + b * f.s)); x.closePath();
-      x.fillStyle = 'rgba(46, 160, 120, .18)'; x.fill(); x.lineWidth = 3; x.strokeStyle = '#3ed39a'; x.stroke();
+      x.fillStyle = whole ? 'rgba(46, 160, 120, .18)' : 'rgba(255, 105, 170, .18)'; x.fill(); x.lineWidth = 3; x.strokeStyle = whole ? '#3ed39a' : '#ff7eb9'; x.stroke();
       return f;
+    };
+    const frame = () => {   // Kamerabild in die ganze Fläche zeichnen
+      raf = requestAnimationFrame(frame);
+      if (mode !== 'live' || !video.videoWidth) return;
+      const vw = video.videoWidth, vh = video.videoHeight, f = fit(vw, vh), dpr = window.devicePixelRatio || 1;
+      const cw = Math.round(f.bw * dpr), ch = Math.round(f.bh * dpr);
+      if (liveCv.width !== cw || liveCv.height !== ch) { liveCv.width = cw; liveCv.height = ch; }
+      const x = liveCv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.fillStyle = '#111'; x.fillRect(0, 0, f.bw, f.bh);
+      x.drawImage(video, f.ox, f.oy, vw * f.s, vh * f.s);
     };
     const live = () => {
       if (mode !== 'live' || !video.videoWidth) return;
-      const W = 240, H = Math.round(video.videoHeight * W / video.videoWidth), sm = document.createElement('canvas');
+      const vw = video.videoWidth, vh = video.videoHeight, W = 320, H = Math.round(vh * W / vw), sm = document.createElement('canvas');
       sm.width = W; sm.height = H; const sx = sm.getContext('2d'); sx.drawImage(video, 0, 0, W, H);
-      const q = paperQuad(sx.getImageData(0, 0, W, H), W, H);
-      paint(q && q.map(([a, b]) => [a * video.videoWidth / W, b * video.videoHeight / H]), video.videoWidth, video.videoHeight);
+      let q = paperQuad(sx.getImageData(0, 0, W, H), W, H);
+      q = q && q.map(([a, b]) => [a * vw / W, b * vh / H]);
+      // ruhiger Rahmen: kleine Sprünge glätten, einzelne Fehlschläge überbrücken
+      if (q && lastQ && q.every((p, i) => Math.hypot(p[0] - lastQ[i][0], p[1] - lastQ[i][1]) < vw * 0.08)) q = q.map((p, i) => [(p[0] + lastQ[i][0]) / 2, (p[1] + lastQ[i][1]) / 2]);
+      if (q) { lastQ = q; miss = 0; } else if (++miss < 3) q = lastQ; else lastQ = null;
+      paint(q, vw, vh);
     };
     const place = () => {
       const f = paint(quad, cap.width, cap.height);
       quad.forEach(([a, b], i) => { hd[i].style.left = (f.ox + a * f.s) + 'px'; hd[i].style.top = (f.oy + b * f.s) + 'px'; });
     };
+    // Lupe beim Ziehen einer Ecke (wie bei OneDrive): vergrößerter Ausschnitt mit Fadenkreuz, weg vom Finger.
+    const showLoupe = i => {
+      const f = fit(cap.width, cap.height), dpr = window.devicePixelRatio || 1, R = 64, Z = Math.max(2.5 * f.s, 0.6);
+      const [qx, qy] = quad[i], sx = qx - R / Z, sy = qy - R / Z;
+      loupe.width = loupe.height = 2 * R * dpr; loupe.hidden = false;
+      const x = loupe.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0);
+      x.fillStyle = '#111'; x.fillRect(0, 0, 2 * R, 2 * R);
+      x.drawImage(cap, sx, sy, 2 * R / Z, 2 * R / Z, 0, 0, 2 * R, 2 * R);
+      x.beginPath(); quad.forEach(([a, b], k) => x[k ? 'lineTo' : 'moveTo']((a - sx) * Z, (b - sy) * Z)); x.closePath();
+      x.lineWidth = 2; x.strokeStyle = '#3ed39a'; x.stroke();
+      x.beginPath(); x.moveTo(R - 12, R); x.lineTo(R + 12, R); x.moveTo(R, R - 12); x.lineTo(R, R + 12); x.lineWidth = 2; x.strokeStyle = '#fff'; x.stroke();
+      const px = f.ox + qx * f.s, py = f.oy + qy * f.s;   // oben links, außer der Finger ist selbst dort
+      loupe.style.top = '12px'; loupe.style.left = (px < f.bw / 2 && py < f.bh / 2 ? f.bw - 2 * R - 12 : 12) + 'px';
+    };
     hd.forEach((el, i) => {
       el.addEventListener('pointerdown', e => {
-        e.preventDefault(); el.setPointerCapture(e.pointerId);
+        e.preventDefault(); el.setPointerCapture(e.pointerId); showLoupe(i);
         const move = ev => {
           const r = view.getBoundingClientRect(), f = fit(cap.width, cap.height);
           quad[i] = [Math.max(0, Math.min(cap.width, (ev.clientX - r.left - f.ox) / f.s)), Math.max(0, Math.min(cap.height, (ev.clientY - r.top - f.oy) / f.s))];
-          place();
+          place(); showLoupe(i);
         };
-        const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+        const up = () => { loupe.hidden = true; el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
         el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
       });
     });
     const setMode = m => {
       mode = m;
       const adj = m === 'adjust';
-      video.hidden = adj; still.hidden = !adj; hd.forEach(x => { x.hidden = !adj; });
+      liveCv.hidden = adj; still.hidden = !adj; hd.forEach(x => { x.hidden = !adj; }); loupe.hidden = true; lastQ = null;
       shot.hidden = adj; next.hidden = adj || !!opt; retake.hidden = take.hidden = !adj; stSel.disabled = adj;
       if (!adj) paint(null, 1, 1);
     };
@@ -3533,7 +3596,7 @@ function docScanner(cls, tab, col, sid, opt) {
     });
     stSel.addEventListener('change', () => { sid = stSel.value; info.textContent = ''; });
     const finish = () => {
-      clearInterval(timer); stream.getTracks().forEach(t => t.stop());
+      clearInterval(timer); cancelAnimationFrame(raf); stream.getTracks().forEach(t => t.stop());
       d.close(); d.remove(); resolve();
     };
     const x = iconBtn('close', 'Scanner schließen', finish), ok = iconBtn('check', 'Fertig', finish); ok.classList.add('primary');
@@ -3545,7 +3608,7 @@ function docScanner(cls, tab, col, sid, opt) {
     fill();
     info.textContent = (opt ? opt.label : col.name) + ' – Blatt auf dunklen Untergrund legen und auslösen.';
     try { await video.play(); } catch (e) {}
-    timer = setInterval(live, 350);
+    timer = setInterval(live, 250); frame();
   });
 }
 /* Drehung je Seite: eigene Zelle „<Spalte>:r:<Seite>“ (90/180/270), das Bild selbst bleibt unverändert. */
@@ -4095,7 +4158,7 @@ async function editExam(tab, col, draft) {
   if (col.exam) actions.push({ label: 'Erwartungshorizont entfernen', cls: 'danger left', value: 'del' });
   const r = await dlg('Erwartungshorizont – ' + col.name, h('div', {},
     h('h3', { class: 'sec' }, 'Musterlösung mit Erwartungen'),
-    h('p', { class: 'hint' }, 'Ihre Lösung bzw. Ihren Erwartungshorizont scannen, fotografieren oder als PDF oder Word-Datei ablegen. Korrifix liest diese Seiten bei jeder Prüfung mit. Eine mit „Überprüfung erstellen“ erstellte Arbeit steht hier schon von selbst.'),
+    h('p', { class: 'hint' }, 'Ihre Lösung bzw. Ihren Erwartungshorizont scannen, fotografieren oder als PDF oder Word-Datei ablegen. Korrifix liest diese Seiten bei jeder Prüfung mit. Eine mit „Leistung erstellen“ erstellte Arbeit steht hier schon von selbst.'),
     h('div', { class: 'scantools' }, h('button', { type: 'button', class: 'primary', onclick: async () => {
       await docScanner(null, null, null, null, { label: 'Musterlösung', onPage: async buf => { const name = 'scan-' + uid() + '.jpg'; await scanStore('readwrite', s => s.put(buf, name)); ex.sol.push({ name, t: nowIso() }); ex._added.push(name); } });
       drawSol(); } }, 'Scannen'),
@@ -5810,6 +5873,55 @@ async function mkDocxText(blob) {
   if (cf) { const cd = new DOMParser().parseFromString(await cf.async('string'), 'application/xml'); const cs = [...cd.getElementsByTagNameNS(W, 'comment')].map(c => 'Kommentar: ' + txt(c).trim()).filter(t => t.length > 11); if (cs.length) out.push('', ...cs); }
   return out.join('\n');
 }
+/* Vorschau einer Word-Datei im Pultbuch (Wunsch der Lehrkraft, 09.12.2026): Absätze, Fettdruck, Tabellen und Bilder,
+   gestrichene Stellen fehlen. Bearbeitet wird weiter in Word (Herunterladen). */
+async function mkDocxPreview(blob) {
+  const Z = await mkZip(), z = await Z.loadAsync(blob);
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const xml = async n => new DOMParser().parseFromString(z.file(n) ? await z.file(n).async('string') : '<x/>', 'application/xml');
+  const rel = new Map([...(await xml('word/_rels/document.xml.rels')).getElementsByTagName('Relationship')].map(r => [r.getAttribute('Id'), r.getAttribute('Target')]));
+  const urls = [], wv = (n, name) => { const e = n && [...n.children].find(c => c.localName === name); return e ? (e.getAttributeNS(W, 'val') || 'on') : null; };
+  const gone = (n, stop) => { for (let p = n.parentNode; p && p !== stop; p = p.parentNode) if (p.localName === 'del') return true; return false; };
+  const img = async blip => {
+    const f = z.file('word/' + rel.get(blip.getAttributeNS(R, 'embed'))); if (!f || !/\.(png|jpe?g|gif)$/i.test(f.name)) return null;
+    const u = URL.createObjectURL(new Blob([await f.async('arraybuffer')], { type: /\.png$/i.test(f.name) ? 'image/png' : /\.gif$/i.test(f.name) ? 'image/gif' : 'image/jpeg' }));
+    urls.push(u); return h('img', { src: u, alt: '' });
+  };
+  const para = async p => {
+    const st = (wv([...p.children].find(c => c.localName === 'pPr'), 'pStyle') || '');
+    const el = h(/^(heading|berschrift|title|titel)/i.test(st) ? 'h4' : 'p', {});
+    for (const r of p.getElementsByTagNameNS(W, 'r')) {
+      if (gone(r, p)) continue;
+      const pr = [...r.children].find(c => c.localName === 'rPr'), b = wv(pr, 'b'), bold = b && b !== '0' && b !== 'false';
+      for (const c of r.children) {
+        if (c.localName === 't') el.append(bold ? h('b', {}, c.textContent) : c.textContent);
+        else if (c.localName === 'tab') el.append(' ');
+        else if (c.localName === 'br') el.append(h('br'));
+        else if (c.localName === 'drawing' || c.localName === 'pict') { for (const bl of c.getElementsByTagNameNS('*', 'blip')) { const i = await img(bl); if (i) el.append(i); } }
+      }
+    }
+    return el;
+  };
+  const block = async box => {
+    const out = [];
+    for (const n of box.children) {
+      if (n.namespaceURI !== W) continue;
+      if (n.localName === 'p') out.push(await para(n));
+      else if (n.localName === 'tbl') {
+        const t = h('table', {});
+        for (const tr of [...n.children].filter(c => c.localName === 'tr')) {
+          const row = h('tr', {});
+          for (const tc of [...tr.children].filter(c => c.localName === 'tc')) row.append(h('td', {}, ...await block(tc)));
+          t.append(row);
+        }
+        out.push(t);
+      } else if (n.localName === 'sdt' || n.localName === 'sdtContent' || n.localName === 'ins') out.push(...await block(n));
+    }
+    return out;
+  };
+  const body = (await xml('word/document.xml')).getElementsByTagNameNS(W, 'body')[0];
+  return { el: h('div', { class: 'docprev' }, ...(body ? await block(body) : [h('p', {}, 'Leer.')])), urls };
+}
 /* Persona für das Erstellen von Überprüfungen (Wunsch der Lehrkraft, 03.12.2026): passt sich an Fach, Klassenstufe,
    Schulform, Bundesland („Meine Schule“) und den gewählten Anspruch an. Gleicher Text wie in der Anleitung am Laptop. */
 function mkPersona(job) {
@@ -5975,7 +6087,7 @@ async function mkKI(cls, tab, col, mk, job, files) {
   if (job.art === 'erstellen') {
     const content = [{ type: 'text', text: 'Bitte erstelle die Überprüfung.\n\n' + angaben + (job.material.length ? '\n\nDanach folgen ' + job.material.length + ' Seite(n) Material.' : '\n\nKein Material – nur nach den Angaben.') }];
     for (let i = 0; i < job.material.length; i++) content.push(...await examImage(job.material[i].datei, job.material[i].drehung, 'Material Seite ' + (i + 1)));
-    await save2(await mkKIJson(mkPersona(job) + MK_SYSTEM, MK_SCHEMA, content), 'Überprüfung');
+    await save2(await mkKIJson(mkPersona(job) + MK_SYSTEM, MK_SCHEMA, content), 'Leistung');
     return;
   }
   let f = files.find(x => x.name === job.datei);
@@ -5992,7 +6104,9 @@ SICHTEN: Die Lehrkraft hat die Fassung in Word überarbeitet und hochgeladen (Te
     return;
   }
   // Abschließen: endgültige Fassung (und neuester Erwartungshorizont) → Erwartungshorizont der Leistung
-  const eh = files.filter(x => /^Erwartungshorizont/i.test(x.name) && /\.docx$/i.test(x.name))[0];
+  // Zur gewählten Fassung gehört der Erwartungshorizont mit derselben Nummer (sonst der neueste).
+  const ehs = files.filter(x => /^Erwartungshorizont/i.test(x.name) && /\.docx$/i.test(x.name)), vm = /^(Leistung|Überprüfung|Vorschlag) v(\d+)\.docx$/i.exec(f.name);
+  const eh = (vm && ehs.find(x => x.name === 'Erwartungshorizont v' + vm[2] + '.docx')) || ehs[0];
   const ehText = eh && eh.name !== f.name ? await mkDocxText(await loadF(eh)) : '';
   const o = await mkKIJson(`Du bekommst die endgültige Fassung einer Überprüfung und den Erwartungshorizont dazu als Text. Lies daraus jede Aufgabe (Teilaufgaben mit eigenen Punkten einzeln) mit Bezeichnung, Höchstpunkten der schwersten Stufe („punkte“), Höchstpunkten der leichteren Stufen von leicht aufwärts („lmax“, leer wenn nicht differenziert) und der erwarteten Lösung mit Punkten je Schritt („erwartung“, bei Stufen je Stufe). „text“: Aufgabenstellung und allgemeine Hinweise in wenigen Sätzen. Übernimm die Punkte genau so, wie sie dort stehen. Deutsch.`,
     MK_FINAL_SCHEMA, [{ type: 'text', text: angaben + '\n\nEndgültige Fassung „' + f.name + '“:\n' + text + (ehText ? '\n\nErwartungshorizont „' + eh.name + '“:\n' + ehText : '') }]);
@@ -6014,7 +6128,7 @@ SICHTEN: Die Lehrkraft hat die Fassung in Word überarbeitet und hochgeladen (Te
     bild = neu.length ? ' Die gezeichneten Lösungen sind als Musterlösung übernommen.' : '';
   } catch (e) { bild = ' Die gezeichneten Lösungen konnten nicht übernommen werden: ' + e.message; }
   col.scan = true; col.m = nowIso(); save(); render(); scanSync();
-  await mkPut(col, 'Hinweise ' + stamp + '.txt', 'Abgeschlossen: „' + f.name + '“ ist jetzt der Erwartungshorizont dieser Leistung (' + tasks.length + ' Aufgaben, ' + mkPkt(tasks.reduce((s, t) => s + t.max, 0)) + ' Punkte).' + bild, 'text/plain; charset=utf-8');
+  await mkPut(col, 'Hinweise ' + stamp + '.txt', 'Übernommen: „' + f.name.replace(/\.docx$/i, '').replace(/^Überprüfung(?= v\d)/, 'Leistung') + '“ ist jetzt der Erwartungshorizont dieser Leistung (' + tasks.length + ' Aufgaben, ' + mkPkt(tasks.reduce((s, t) => s + t.max, 0)) + ' Punkte).' + bild, 'text/plain; charset=utf-8');
 }
 /* Bilder aus dem Erwartungshorizont (Word) als Seiten der Musterlösung: über jedem Bild steht die Aufgabe (und Stufe), mehrere Bilder je Seite. */
 async function mkSolPages(blob) {
@@ -6114,20 +6228,36 @@ async function mkDialog(tab, col) {
     if (!r.ok) throw new Error('„' + f.name + '“ konnte nicht geladen werden.');
     return r.blob();
   };
-  const drawFiles = async () => {
-    if (!auth || !navigator.onLine) { fileMsg.textContent = 'Zum Anzeigen der Dateien bitte mit Internet bei OneDrive anmelden.'; return; }
-    fileMsg.textContent = 'Suche Dateien …';
-    try { files = await mkFiles(col); } catch (e) { fileMsg.textContent = e.message; return; }
+  // Anzeige ohne „.docx“; „Überprüfung“ heißt jetzt „Leistung“ (auch bei älteren Dateien).
+  const docName = f => f.name.replace(/\.docx$/i, '').replace(/^Überprüfung(?= v\d)/, 'Leistung');
+  const isEH = f => /^Erwartungshorizont/i.test(f.name);
+  const msg2 = h('p', { class: 'hint' });
+  // Antippen: Vorschau im Pultbuch. Herunterladen: die Word-Datei zum Bearbeiten.
+  const preview = async f => {
+    fileMsg.textContent = 'Vorschau wird geladen …';
+    let blob, pv;
+    try { blob = await loadFile(f); pv = await mkDocxPreview(blob); fileMsg.textContent = ''; } catch (e) { fileMsg.textContent = 'Die Vorschau ging nicht: ' + e.message; return; }
+    const file = new File([blob], f.name, { type: MK_DOCX });
+    const acts = [{ label: 'Schließen', value: null }, { label: 'Herunterladen', fn: () => { shareOrDownload([file]).catch(() => {}); return KEEP; } }]; acts.noFocus = true;
+    await dlg(docName(f), pv.el, acts);
+    pv.urls.forEach(u => URL.revokeObjectURL(u));
+  };
+  const drawFiles = async quiet => {
+    if (!auth || !navigator.onLine) { fassBox.hidden = false; fassBtns.hidden = true; fileMsg.textContent = 'Zum Anzeigen der Dateien bitte mit Internet bei OneDrive anmelden.'; return; }
+    if (!quiet) fileMsg.textContent = 'Suche Dateien …';
+    try { files = await mkFiles(col); } catch (e) { if (!quiet) fileMsg.textContent = e.message; return; }
     if (files.length) { abDone = ''; ablageSoon(); }   // neue Fassungen auch in die lesbare Ablage
-    fileMsg.textContent = files.length ? '' : (mk.sent ? (IS_KOLLEGEN ? 'Noch keine Dateien.' : 'Auftrag übergeben ' + fmtTs(mk.sent) + ' – Korrifix erstellt die Dateien am Laptop. Später hier neu laden.') : 'Noch keine Dateien.');
+    const has = files.some(isDocx), wait = !has && mk.sent && !IS_KOLLEGEN;
+    makeRow.hidden = has; fassBtns.hidden = !has; fassBox.hidden = !has && !wait;
+    fileMsg.textContent = wait ? 'Auftrag übergeben ' + fmtTs(mk.sent) + ' – Korrifix erstellt die Dateien am Laptop. Sie erscheinen hier von selbst.' : '';
     const notes = files.filter(f => /\.txt$/i.test(f.name));
     const noteBox = h('div', {});
     if (notes.length) loadFile(notes[0]).then(b => b.text()).then(t => noteBox.replaceChildren(h('details', { open: true }, h('summary', {}, 'Hinweise von Korrifix (' + fmtTs(notes[0].lastModifiedDateTime) + ')'), mkNoteView(t)))).catch(() => {});
-    fileBox.replaceChildren(noteBox, ...files.filter(f => !/\.txt$/i.test(f.name)).map(f => h('div', { class: 'exrow inboxrow' },
-      h('span', { class: 'grow' }, h('b', {}, f.name), h('br'), h('span', { class: 'hint' }, fmtTs(f.lastModifiedDateTime))),
-      iconBtn('export', 'Herunterladen oder teilen', async () => {
+    fileBox.replaceChildren(noteBox, ...files.filter(isDocx).map(f => h('div', { class: 'exrow inboxrow' },
+      h('button', { type: 'button', class: 'filelink grow', title: 'Vorschau öffnen', onclick: () => preview(f) }, h('b', {}, docName(f)), h('br'), h('span', { class: 'hint' }, fmtTs(f.lastModifiedDateTime))),
+      iconBtn('export', 'Word-Datei herunterladen', async () => {
         try {
-          const blob = await loadFile(f), file = new File([blob], f.name, { type: blob.type || 'application/octet-stream' });
+          const blob = await loadFile(f), file = new File([blob], f.name, { type: blob.type || MK_DOCX });
           await shareOrDownload([file]);
         } catch (e) { fileMsg.textContent = e.message; }
       }))));
@@ -6156,11 +6286,11 @@ async function mkDialog(tab, col) {
     if (!r.ok) throw await httpError(r);
     mk.sent = nowIso(); mk.art = art; touch();
   };
-  const run = async (btn, fn, done) => { btn.disabled = true; msg.textContent = IS_KOLLEGEN ? 'Korrifix arbeitet … (1–3 Minuten, Fenster bitte offen lassen)' : 'Wird übergeben …'; try { await fn(); msg.textContent = done; drawFiles(); } catch (e) { msg.textContent = e.message; } btn.disabled = false; };
+  const run = async (btn, fn, done, out = msg) => { btn.disabled = true; out.textContent = IS_KOLLEGEN ? 'Korrifix arbeitet … (1–3 Minuten, Fenster bitte offen lassen)' : 'Wird übergeben …'; try { await fn(); out.textContent = done; drawFiles(); } catch (e) { out.textContent = e.message; } btn.disabled = false; };
   const bMake = h('button', { type: 'button', class: 'primary' }, 'Entwurf erstellen lassen');
   bMake.addEventListener('click', () => {
     if (!mk.mat.length && !mk.wunsch.trim()) { msg.textContent = 'Bitte Material scannen oder Wünsche eintragen.'; return; }
-    run(bMake, () => order('erstellen'), IS_KOLLEGEN ? 'Fertig: Überprüfung, Erwartungshorizont und Hinweise liegen unten bei den Fassungen.' : 'Übergeben. Korrifix erstellt Überprüfung und Erwartungshorizont am Laptop (meist innerhalb einer halben Stunde).');
+    run(bMake, () => order('erstellen'), IS_KOLLEGEN ? 'Fertig: Leistung, Erwartungshorizont und Hinweise liegen unten bei den Fassungen.' : 'Übergeben. Korrifix erstellt Leistung und Erwartungshorizont am Laptop (meist innerhalb einer halben Stunde).');
   });
   const bUp = h('button', { type: 'button' }, 'Überarbeitete Fassung hochladen');
   bUp.addEventListener('click', () => {
@@ -6174,22 +6304,29 @@ async function mkDialog(tab, col) {
           headers: { Authorization: 'Bearer ' + await getToken(), 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }, body: f });
         if (!r.ok) throw await httpError(r);
         await order('sichten', { datei: name });
-      }, IS_KOLLEGEN ? 'Gesichtet: Ein Vorschlag mit Hinweisen liegt unten bei den Fassungen.' : 'Hochgeladen. Korrifix sichtet die Fassung und schreibt Vorschläge dazu.');
+      }, IS_KOLLEGEN ? 'Gesichtet: Ein Vorschlag mit Hinweisen liegt oben bei den Fassungen.' : 'Hochgeladen. Korrifix sichtet die Fassung und schreibt Vorschläge dazu.', msg2);
     });
     fileBox.after(inp); inp.click();
   });
-  const bDone = h('button', { type: 'button' }, 'Abschließen');
+  // „Leistung übernehmen“ (früher „Abschließen“): Zur Wahl stehen nur die Fassungen der Arbeit, keine Erwartungshorizonte.
+  const bDone = h('button', { type: 'button', class: 'primary' }, 'Leistung übernehmen');
   bDone.addEventListener('click', async () => {
-    const docs = files.filter(isDocx);
-    if (!docs.length) { msg.textContent = 'Es gibt noch keine Word-Datei zum Abschließen.'; return; }
-    const sel = h('select', {}, docs.map((f, i) => h('option', { value: i }, f.name)));
-    const ok = await dlg('Abschließen', h('div', {}, h('p', {}, IS_KOLLEGEN ? 'Welche Fassung ist die endgültige? Korrifix macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen).' : 'Welche Fassung ist die endgültige? Korrifix macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen, Musterlösung). Er kommt über „Korrekturen holen“ ins Notenbuch.'), field('Endgültige Fassung', sel)),
-      [{ label: 'Abbrechen', value: null }, { label: 'Abschließen', primary: true, value: 'ok' }]);
+    const docs = files.filter(f => isDocx(f) && !isEH(f));
+    if (!docs.length) { msg2.textContent = 'Es gibt noch keine Fassung zum Übernehmen.'; return; }
+    const sel = h('select', {}, docs.map((f, i) => h('option', { value: i }, docName(f))));
+    const acts = [{ label: 'Abbrechen', value: null }, { label: 'Übernehmen', primary: true, value: 'ok' }]; acts.noFocus = true;
+    const ok = await dlg('Leistung übernehmen', h('div', {}, h('p', {}, IS_KOLLEGEN ? 'Welche Fassung ist die endgültige? Korrifix macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen, Zeichnungen als Musterlösung).' : 'Welche Fassung ist die endgültige? Korrifix macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen, Musterlösung). Er kommt über „Korrekturen holen“ ins Notenbuch.'), field('Endgültige Fassung', sel)), acts);
     if (ok !== 'ok') return;
-    run(bDone, () => order('abschliessen', { datei: docs[+sel.value].name }), IS_KOLLEGEN ? 'Abgeschlossen: Der Erwartungshorizont steht jetzt in der Leistung (Aufgaben und Punkte).' : 'Übergeben. Danach im Fach „Korrekturen holen“ – dort steht der Erwartungshorizont zum Holen bereit.');
+    run(bDone, () => order('abschliessen', { datei: docs[+sel.value].name }), IS_KOLLEGEN ? 'Übernommen: Der Erwartungshorizont steht jetzt in der Leistung (Aufgaben und Punkte).' : 'Übergeben. Danach im Fach „Korrekturen holen“ – dort steht der Erwartungshorizont zum Holen bereit.', msg2);
   });
+  // Fassungen erst zeigen, wenn es eine gibt; danach verschwindet „Entwurf erstellen lassen“ (Wunsch der Lehrkraft, 09.12.2026).
+  const makeRow = h('div', { class: 'exrow' }, bMake), fassBtns = h('div', { class: 'mkbtns' }, bUp, bDone);
+  const fassBox = h('div', { hidden: true }, h('h3', { class: 'sec low' }, 'Fassungen'), fileMsg, fileBox, fassBtns, msg2);
   drawFiles();
-  await dlg('Überprüfung erstellen – ' + col.name, h('div', { class: 'mkdlg' },
+  // Testseite: Die Dateien kommen später vom Laptop – solange das Fenster offen ist, jede Minute nachsehen.
+  const poll = IS_KOLLEGEN ? 0 : setInterval(() => { if (mk.sent) drawFiles(true); }, 60000);
+  const mkActs = [{ label: 'Schließen', value: null }]; mkActs.noFocus = true;
+  await dlg('Leistung erstellen – ' + col.name, h('div', { class: 'mkdlg' },
     h('h3', { class: 'sec' }, 'Material'),
     h('p', { class: 'hint' }, 'Die bearbeiteten Arbeitsblätter oder Buchseiten scannen, fotografieren oder als PDF ablegen.'),
     h('div', { class: 'scantools' }, h('button', { type: 'button', class: 'primary', onclick: async () => {
@@ -6203,10 +6340,8 @@ async function mkDialog(tab, col) {
     h('div', { class: 'exrow' }, field('Dauer', inDauer), field('Gesamtpunkte (freiwillig)', inPunkte)),
     h('p', { class: 'hint' }, 'Gesamtpunkte nur angeben, wenn eine bestimmte Punktzahl gewünscht ist. Sonst richtet Korrifix die Punkte nach der Dauer (etwa 1–1,5 Punkte je Minute).'),
     diffBox, field('Wünsche', inWunsch),
-    h('div', { class: 'exrow' }, bMake), msg,
-    h('h3', { class: 'sec low' }, 'Fassungen'), fileMsg, fileBox,
-    h('div', { class: 'exrow mkbtns' }, iconBtn('sync', 'Neu laden', () => drawFiles()), bUp, bDone)),
-    [{ label: 'Schließen', value: null }]);
+    makeRow, msg, fassBox), mkActs);
+  clearInterval(poll);
   urls.forEach(u => URL.revokeObjectURL(u));
   touch(); render();
 }
@@ -6445,7 +6580,7 @@ async function fetchCorrections(cls, tab) {
         try { st.textContent = await importCorrection(j, t => { st.textContent = t; }); btn.textContent = '✓'; drawAccept(); }
         catch (e) { st.textContent = 'Fehler: ' + e.message; btn.disabled = false; }
       });
-      return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, what), h('br'), j.job.abschluss ? 'Erwartungshorizont aus „Überprüfung erstellen“' : (j.job.schueler || []).length + ' Arbeiten', h('br'), st), btn);
+      return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, what), h('br'), j.job.abschluss ? 'Erwartungshorizont aus „Leistung erstellen“' : (j.job.schueler || []).length + ' Arbeiten', h('br'), st), btn);
     }));
   } catch (e) { msg.textContent = 'Fehler: ' + e.message; }
   return p;
