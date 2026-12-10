@@ -2063,7 +2063,7 @@ async function kiPostOnce(body, key, ms) {
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), ms);
   let res;
   try {
-    res = IS_KOLLEGEN
+    res = (IS_KOLLEGEN || kiVia === 'proxy')
       ? await fetch(KI_PROXY, { method: 'POST', signal: ctl.signal,
           headers: { 'content-type': 'application/json', 'x-notenbuch-code': key }, body: JSON.stringify(body) })
       : await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal: ctl.signal,
@@ -6446,6 +6446,7 @@ async function orderCorrection(cls, tab, col, progress) {
    Gerät, welche Arbeiten dazugehören. Klasse, Fach und Leistung werden vor und nach jeder Antwort neu gesucht,
    weil der OneDrive-Abgleich den Stand zwischendurch austauschen kann. */
 const KIRUN_KEY = 'notenbuch.kirun' + ENV;
+let kiVia = null, kiCmp = false;   // Vergleichslauf der Testseite: Weg der Anfrage (direct/proxy)
 let kiJob = IS_KOLLEGEN ? readJson(KIRUN_KEY) : null, kiOn = false, kiStop = false, kiLock = null, kiTimes = [];
 const kiKeep = () => { try { if (kiJob) localStorage.setItem(KIRUN_KEY, JSON.stringify(kiJob)); else localStorage.removeItem(KIRUN_KEY); } catch (e) {} };
 const kiSig = (tab, sid, colId) => scanPages(tab, sid, colId).map(p => p.name + ':' + pageDeg(tab, sid, p)).join(',');
@@ -6606,9 +6607,60 @@ async function fetchCorrections(cls, tab) {
     }) : [h('p', { class: 'hint' }, 'Keine offenen Vorschläge.')]));
   };
   drawAccept();
+  // Nur Testseite: Vergleichslauf. Korrifix prüft alle gescannten Arbeiten einer Leistung noch einmal und legt das Ergebnis
+  // als eigene Datei in die OneDrive (Ordner „Korrifix-Vergleich“, nur Kürzel S1 …). Vorschläge, Punkte und Noten bleiben unberührt.
+  const cmpBox = h('div', {});
+  if (IS_TEST) {
+    const way = h('select', {}, h('option', { value: 'direkt' }, 'Direkt (mein Schlüssel)'), h('option', { value: 'server' }, 'Über den Kollegen-Server (Zugangscode)'));
+    const code = h('input', { type: 'text', placeholder: 'Zugangscode', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', hidden: true });
+    way.addEventListener('change', () => { code.hidden = way.value !== 'server'; });
+    const rows = cols.filter(c => c.exam && c.exam.tasks.length).map(col => {
+      const studs = () => cls.students.filter(s => scanPages(tab, s.id, col.id).length);
+      const st = h('span', { class: 'hint' }, studs().length + ' Arbeiten gescannt');
+      const btn = h('button', { type: 'button', disabled: !studs().length }, 'Vergleichslauf');
+      btn.addEventListener('click', async () => {
+        const via = way.value, key = (via === 'server' ? code.value : (kiConf().key || '')).trim(), list = studs();
+        if (!key) { st.textContent = via === 'server' ? 'Bitte zuerst den Zugangscode eintragen.' : 'Auf diesem Gerät ist kein Korrifix-Schlüssel hinterlegt (Einstellungen).'; return; }
+        if (kiOn || kiCmp || !list.length || !await maskDialog(cls, tab, col, list) || kiOn || kiCmp) return;
+        kiCmp = true; btn.disabled = true; kiAwake(true);
+        const at = nowIso(), ex = col.exam;
+        const out = { art: 'korrifix-vergleich', at, weg: via, fertig: false, fach: { id: tab.id, name: tab.name }, leistung: { id: col.id, name: col.name },
+          exam: { text: ex.text || '', tasks: ex.tasks, schluessel: ex.key || EXAM_KEY }, schueler: [] };
+        const file = APPROOT + DD + 'Korrifix-Vergleich' + SFX + '/' + encodeURIComponent(col.id + '-' + at.replace(/\D/g, '').slice(0, 14) + '-' + via) + '.json:/content';
+        const put = async () => { const r = await fetch(file, { method: 'PUT', headers: { Authorization: 'Bearer ' + await getToken(), 'Content-Type': 'application/json' }, body: JSON.stringify(out, null, 1) }); if (!r.ok) throw await httpError(r); };
+        let bad = 0, err = '';
+        try {
+          for (let i = 0; i < list.length; i++) {
+            const s = list[i], kz = 'S' + (cls.students.indexOf(s) + 1), t0 = Date.now();
+            st.textContent = 'Korrifix prüft ' + kz + ' (' + (i + 1) + ' von ' + list.length + ') …';
+            let rec;
+            for (let n = 0; n < 3 && !rec; n++) {
+              try { kiVia = via === 'server' ? 'proxy' : 'direct'; rec = { kuerzel: kz, sekunden: 0, k: await examAskKI(cls, tab, s, col, scanPages(tab, s.id, col.id), key) }; }
+              catch (e) {
+                if (/Zu viele/.test(e.message) && n < 2) await new Promise(r => setTimeout(r, 20000));
+                else if (/Zugangscode|Zugangsschlüssel|Guthaben|anmelden|Verbindung/.test(e.message)) throw e;
+                else { rec = { kuerzel: kz, fehler: e.message }; bad++; }
+              } finally { kiVia = null; }
+            }
+            rec.sekunden = Math.round((Date.now() - t0) / 1000); out.schueler.push(rec);
+            await put();
+          }
+          out.fertig = true; await put();
+        } catch (e) { err = e.message; }
+        kiCmp = false; kiAwake(false); btn.disabled = false;
+        st.textContent = err ? 'Abgebrochen nach ' + out.schueler.length + ' von ' + list.length + ': ' + err :
+          'Fertig: ' + (list.length - bad) + ' von ' + list.length + ' Arbeiten geprüft und in der OneDrive abgelegt' + (bad ? ' (' + bad + ' nicht geklappt)' : '') + '. Im Pultbuch wurde nichts geändert.';
+      });
+      return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), st), btn);
+    });
+    cmpBox.append(h('h3', { class: 'sec low' }, 'Vergleichslauf (nur Testseite)'),
+      h('p', { class: 'hint' }, 'Korrifix prüft alle gescannten Arbeiten noch einmal. Das Ergebnis wird nur zum Vergleichen in der OneDrive abgelegt; Vorschläge, Punkte und Noten bleiben, wie sie sind. Dieses Fenster dabei bitte offen lassen.'),
+      h('div', { style: 'display:grid;gap:8px;margin:8px 0' }, way, code),
+      ...(rows.length ? rows : [h('p', { class: 'hint' }, 'Keine Leistung mit Scans und Erwartungshorizont.')]));
+  }
   const p = dlg('Korrektur', h('div', {}, h('h3', { class: 'sec' }, 'Korrektur anstoßen'), orderBox,
     h('h3', { class: 'sec low' }, 'Ergebnisse holen'), msg, box,
-    h('h3', { class: 'sec low' }, 'Punkte und Noten übernehmen'), acceptBox), [{ label: 'Schließen', value: null }]);
+    h('h3', { class: 'sec low' }, 'Punkte und Noten übernehmen'), acceptBox, cmpBox), [{ label: 'Schließen', value: null }]);
   try {
     const token = await getToken();
     const items = await inboxList(token);
