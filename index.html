@@ -6629,24 +6629,32 @@ async function fetchCorrections(cls, tab) {
         kiCmp = true; btn.disabled = true; kiAwake(true);
         const N = +runs.value || 1, ex = col.exam;
         let bad = 0, err = '', okRuns = 0, got = 0;
+        const visibleAgain = () => new Promise(r => { if (!document.hidden) return r(); const b = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', b); r(); } }; document.addEventListener('visibilitychange', b); });
         for (let run = 1; run <= N && !err; run++) {
           const at = nowIso(); got = 0;
           const out = { art: 'korrifix-vergleich', at, weg: via, lauf: run, von: N, fertig: false, fach: { id: tab.id, name: tab.name }, leistung: { id: col.id, name: col.name },
             exam: { text: ex.text || '', tasks: ex.tasks, schluessel: ex.key || EXAM_KEY }, schueler: [] };
           const file = APPROOT + DD + 'Korrifix-Vergleich' + SFX + '/' + encodeURIComponent(col.id + '-' + at.replace(/\D/g, '').slice(0, 14) + '-' + via + (N > 1 ? '-' + run : '')) + '.json:/content';
-          const put = async () => { const r = await fetch(file, { method: 'PUT', headers: { Authorization: 'Bearer ' + await getToken(), 'Content-Type': 'application/json' }, body: JSON.stringify(out, null, 1) }); if (!r.ok) throw await httpError(r); };
+          const put1 = async () => { const r = await fetch(file, { method: 'PUT', headers: { Authorization: 'Bearer ' + await getToken(), 'Content-Type': 'application/json' }, body: JSON.stringify(out, null, 1) }); if (!r.ok) throw await httpError(r); };
+          const put = async () => { for (let n = 0; ; n++) { try { return await put1(); } catch (e) { if (n >= 2) throw e; await visibleAgain(); await new Promise(r => setTimeout(r, 2000)); } } };
           try {
             for (let i = 0; i < list.length; i++) {
               const s = list[i], kz = 'S' + (cls.students.indexOf(s) + 1), t0 = Date.now();
               st.textContent = (N > 1 ? 'Lauf ' + run + ' von ' + N + ': ' : '') + 'Korrifix prüft ' + kz + ' (' + (i + 1) + ' von ' + list.length + ') …';
               let rec;
-              for (let n = 0; n < 3 && !rec; n++) {
+              for (let n = 0; n < 4 && !rec; n++) {
+                let hid = document.hidden; const mark = () => { if (document.hidden) hid = true; };
+                document.addEventListener('visibilitychange', mark);
                 try { kiVia = via === 'server' ? 'proxy' : 'direct'; rec = { kuerzel: kz, sekunden: 0, k: await examAskKI(cls, tab, s, col, scanPages(tab, s.id, col.id), key) }; }
                 catch (e) {
-                  if (/Zu viele/.test(e.message) && n < 2) await new Promise(r => setTimeout(r, 20000));
+                  const busy = /Zu viele/.test(e.message);
+                  if (n < 3 && (busy || hid)) {   // Pultbuch war im Hintergrund oder Korrifix kurz überlastet: warten und dieselbe Arbeit noch einmal
+                    st.textContent = busy ? 'Korrifix ist kurz überlastet – gleich geht es weiter …' : 'Unterbrochen, weil das Pultbuch im Hintergrund war. Es geht weiter, sobald es wieder offen ist.';
+                    await visibleAgain(); await new Promise(r => setTimeout(r, busy ? 20000 : 1500));
+                  }
                   else if (/Zugangscode|Zugangsschlüssel|Guthaben|anmelden|Verbindung/.test(e.message)) throw e;
                   else { rec = { kuerzel: kz, fehler: e.message }; bad++; }
-                } finally { kiVia = null; }
+                } finally { kiVia = null; document.removeEventListener('visibilitychange', mark); }
               }
               rec.sekunden = Math.round((Date.now() - t0) / 1000); out.schueler.push(rec); got++;
               await put();
