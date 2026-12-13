@@ -3812,6 +3812,19 @@ const unMoji = s => {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(s, c => c.charCodeAt(0))); } catch (e) { return s; }
 };
 const fixExamText = ex => { if (!ex) return; ex.text = unMoji(ex.text); (ex.tasks || []).forEach(t => { t.name = unMoji(t.name); t.exp = unMoji(t.exp); }); };
+/* Punkte auf eine neue Gewichtung umrechnen. rew = { aufgabenId: [alte Höchstpunkte, neue Höchstpunkte] }.
+   Gerundet wird auf Viertelpunkte. Damit sich das Runden bei mehrmaligem Ändern nicht aufaddiert, merkt sich rw je Aufgabe
+   die ungerundete Herkunft: p von m Punkten, daraus wurden v von x. Passt v oder x nicht mehr
+   (Punkte oder Höchstpunkte von Hand geändert), gilt der jetzige Stand als neue Herkunft. */
+function examScale(d, rew) {
+  const p = { ...(d.p || {}) }, rw = { ...(d.rw || {}) };
+  for (const id in rew || {}) if (p[id] != null) {
+    const [a, b] = rew[id], o = rw[id], src = o && o.v === p[id] && o.x === a ? o : { p: p[id], m: a };
+    p[id] = src.m ? Math.round(src.p * b / src.m * 4) / 4 : 0;
+    rw[id] = { p: src.p, m: src.m, v: p[id], x: b };
+  }
+  return { p, rw };
+}
 function examData(tab, sid, col) { const c = getCell(tab, sid, col.id + ':p'); return c ? examCopy(c.v) : { p: {}, pos: {} }; }
 function examSum(ex, d) {
   let s = 0, any = false;
@@ -4030,14 +4043,9 @@ async function editExam(tab, col, draft) {
   const isKA = /arbeit|klausur/i.test(((tab.categories || []).find(c => c.id === col.catId) || {}).name || '');
   const rawPts = () => (cls ? cls.students : []).map(st => {
     const d = examData(tab, st.id, col), k = (getCell(tab, st.id, col.id + ':k') || {}).v;
-    return d.p && Object.keys(d.p).length ? d.p : k ? k.p : null;
+    return d.p && Object.keys(d.p).length ? d : k && k.p ? k : null;
   }).filter(Boolean);
-  const scaleBy = (p, rew) => {
-    const o = { ...p };
-    for (const id in rew || {}) if (o[id] != null) { const [a, b] = rew[id]; o[id] = a ? Math.round(o[id] * b / a * 4) / 4 : 0; }
-    return o;
-  };
-  const ptsOf = () => rawPts().map(p => scaleBy(p, ex._rew));
+  const ptsOf = () => rawPts().map(d => examScale(d, ex._rew).p);
   const readKey = () => { const key = keyIns.map((k, i) => { const v = numP(k.value); return v == null ? EXAM_KEY[i] : Math.max(0, Math.min(100, v)); }); for (let i = 1; i < 5; i++) if (key[i] > key[i - 1]) key[i] = key[i - 1]; return key; };
   const spiegelOf = (key, tasks, pts) => {
     const exk = { tasks: tasks || ex.tasks, key, tend: tend.checked };
@@ -4061,8 +4069,8 @@ async function editExam(tab, col, draft) {
     const exNew = { tasks: ex.tasks, key: readKey(), tend: tend.checked };
     return cls.students.map(st => {
       const d = examData(tab, st.id, col), k = (getCell(tab, st.id, col.id + ':k') || {}).v;
-      const p = d.p && Object.keys(d.p).length ? d.p : k ? k.p : null; if (!p) return null;
-      const og = examGrade(exOpen, examSum(exOpen, { p })), ng = examGrade(exNew, examSum(exNew, { p: scaleBy(p, ex._rew) }));
+      const src = d.p && Object.keys(d.p).length ? d : k && k.p ? k : null, p = src && src.p; if (!p) return null;
+      const og = examGrade(exOpen, examSum(exOpen, { p })), ng = examGrade(exNew, examSum(exNew, examScale(src, ex._rew)));
       const cell = getCell(tab, st.id, col.id);
       return og !== ng ? { st, og, ng, entered: cell ? String(cell.v) : null } : null;
     }).filter(Boolean);
@@ -4099,7 +4107,7 @@ async function editExam(tab, col, draft) {
     if (!raw.length) { goalMsg.textContent = 'Noch keine Punkte vorhanden.'; return; }
     const evalCur = c => {
       const rew = {}; ex.tasks.forEach(t => { rew[t.id] = [orig[t.id], c[t.id]]; });
-      const tasks = ex.tasks.map(t => ({ ...t, max: c[t.id] })), pts = raw.map(p => scaleBy(p, rew)), mx = tasks.reduce((s, t) => s + t.max, 0) || 1;
+      const tasks = ex.tasks.map(t => ({ ...t, max: c[t.id] })), pts = raw.map(d => examScale(d, rew).p), mx = tasks.reduce((s, t) => s + t.max, 0) || 1;
       const sp = spiegelOf(key, tasks, pts);
       sp.pct = pts.reduce((s, p) => s + (examSum({ tasks }, { p }) || 0), 0) / pts.length / mx;   // mittlerer Anteil – hilft über Stufen ohne Notenänderung hinweg
       return sp;
@@ -4228,7 +4236,7 @@ async function editExam(tab, col, draft) {
     const rew = ex._rew && Object.keys(ex._rew).length ? ex._rew : null;
     if (rew && cls) for (const st of cls.students) for (const suf of [':p', ':k']) {
       const c = getCell(tab, st.id, col.id + suf);
-      if (c && c.v && c.v.p) { const v = examCopy(c.v); v.p = scaleBy(v.p, rew); setCell(tab, st.id, col.id + suf, v); }
+      if (c && c.v && c.v.p) { const v = examCopy(c.v); Object.assign(v, examScale(v, rew)); setCell(tab, st.id, col.id + suf, v); }
     }
     col.exam ={ text: ex.text || '', tasks: ex.tasks, sol: ex.sol.map(s => s.r ? { name: s.name, t: s.t, r: s.r } : { name: s.name, t: s.t }), key, tend: tend.checked };
     if (Lsave) col.exam.diff = { levels: Lsave.map(l => ({ name: (l.name || '').trim() || 'Stufe', best: l.best || '1' })) };
@@ -5064,14 +5072,14 @@ function examDialog(cls, tab, st, col) {
       pages.length ? h('button', { type: 'button', class: 'expin on' + (placing === 'rnew' ? ' active' : ''), onclick: () => { placing = placing === 'rnew' ? null : 'rnew'; drawTasks(); drawSpell(); } }, '+ Fehler selbst markieren') : null].filter(Boolean));
   };
   const take = tid => {
-    d.p[tid] = k.p[tid];
+    d.p[tid] = k.p[tid]; if (k.rw && k.rw[tid]) d.rw = { ...(d.rw || {}), [tid]: k.rw[tid] };
     if (k.lv && k.lv[tid] != null) { d.lv = d.lv || {}; d.lv[tid] = k.lv[tid]; }   // vorgeschlagene Stufe mit übernehmen
     if (k.pos[tid] && !d.pos[tid]) d.pos[tid] = k.pos[tid];
     if (k.pos.sum && !d.pos.sum) d.pos.sum = k.pos.sum;
     store(); drawTasks(); refresh();
   };
   const takeAll = () => {
-    ex.tasks.forEach(t => { if (k.p[t.id] != null) { d.p[t.id] = k.p[t.id]; if (k.lv && k.lv[t.id] != null) { d.lv = d.lv || {}; d.lv[t.id] = k.lv[t.id]; } if (k.pos[t.id]) d.pos[t.id] = k.pos[t.id]; } });
+    ex.tasks.forEach(t => { if (k.p[t.id] != null) { d.p[t.id] = k.p[t.id]; if (k.rw && k.rw[t.id]) d.rw = { ...(d.rw || {}), [t.id]: k.rw[t.id] }; if (k.lv && k.lv[t.id] != null) { d.lv = d.lv || {}; d.lv[t.id] = k.lv[t.id]; } if (k.pos[t.id]) d.pos[t.id] = k.pos[t.id]; } });
     if (k.pos.sum) d.pos.sum = k.pos.sum;
     if (k.g && !(d.g || '').trim()) { d.g = k.g; fb.value = k.g; }
     (k.r || []).forEach(e => { if (!d.r.some(x => x.id === e.id) && !d.rx.includes(e.id)) d.r.push(examCopy(e)); });
@@ -5591,7 +5599,7 @@ function examAcceptAll(cls, tab, col) {
     before.push({ sid: st.id, p: pc ? examCopy(pc.v) : null, g: cg ? cg.v : null });
     const d = examData(tab, st.id, col);
     if (!(d.p && Object.keys(d.p).length)) {
-      d.p = examCopy(k.p || {});
+      d.p = examCopy(k.p || {}); if (k.rw) d.rw = examCopy(k.rw);
       if (k.lv) d.lv = Object.assign({}, k.lv, d.lv || {});
       d.pos = Object.assign({}, k.pos || {}, d.pos || {});
       d.r = d.r || []; d.rx = d.rx || [];
