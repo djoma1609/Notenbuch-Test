@@ -546,7 +546,14 @@ dialog.exfulldlg::backdrop { background: var(--panel); }
 .exrow[hidden], .mkbtns[hidden] { display: none; }
 button.mkgo { display: block; width: 100%; margin: 2px 0 14px; }
 button.filelink { text-align: left; background: none; border: none; padding: 6px 0; color: inherit; font: inherit; min-height: 44px; cursor: pointer; }
+button.filelink { white-space: normal; min-width: 0; }
 button.filelink b { text-decoration: underline; text-decoration-color: rgba(0, 0, 0, .25); text-underline-offset: 3px; }
+dialog.dlg.prevdlg { width: min(860px, calc(100vw - 16px)); padding: 16px 12px; }
+.pgprev { background: #e8e6e1; border-radius: 10px; padding: 8px; overflow: hidden; }
+.pgprev canvas { display: block; width: 100%; height: auto; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+.pgprev canvas + canvas, .pgprev section + section { margin-top: 10px; }
+.pgdocx section { background: #fff; color: #000; box-sizing: border-box; }
+.pgdocx table { width: auto; }
 .docprev { background: #fff; color: #111; border: 1px solid #ddd; border-radius: 8px; padding: 14px 16px; font-size: 15px; overflow-x: auto; }
 .docprev p, .docprev h4 { margin: 0 0 6px; }
 .docprev h4 { font-size: 16px; margin-top: 10px; }
@@ -701,6 +708,7 @@ function mergeTab(a, b, deleted) {
   const top = newer(a, b);
   const t = { id: a.id, type: a.type, name: top.name, m: top.m, columns: mergeList(a.columns, b.columns, deleted, newer), cells: {} };
   if (a.created || b.created) t.created = a.created || b.created;
+  if (a.mkLay || b.mkLay) t.mkLay = !a.mkLay ? b.mkLay : !b.mkLay ? a.mkLay : newer(a.mkLay, b.mkLay);   // gemerkte Layout-Vorlage des Fachs
   if (a.type === 'grades') {
     const src = (b.catM || '') > (a.catM || '') ? b : a;
     t.categories = src.categories; t.catM = src.catM;
@@ -2761,7 +2769,7 @@ async function editColumn(tab, col, view) {
   const factor = h('input', { type: 'number', min: '0.1', step: '0.1', value: col ? col.factor : 1 });
   const sign = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!(col && col.sign) });
   const scan = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!(col && col.scan) });
-  const exam = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!(col && col.exam) });
+  const exam = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!(col && (col.exam || col.examWant)) });
   const actions = [
     { label: 'Abbrechen', value: null },
     { label: isNew ? 'Anlegen' : 'Speichern', primary: true, fn: () => (name.value.trim() && +factor.value > 0) ? 'ok' : (goMk = false, KEEP) }
@@ -2785,10 +2793,12 @@ async function editColumn(tab, col, view) {
   if (isNew) {
     const nc = { id: uid(), name: name.value.trim(), catId: cat.value, half: +half.value, factor: +factor.value, sign: sign.checked, scan: scan.checked, created: nowIso(), m: nowIso() };
     tab.columns.push(nc);
-    if (goMk) { save(); render(); return mkDialog(tab, nc); }
+    // „Leistung korrigieren“ merken, auch wenn es zuerst zum Erstellen geht (Wunsch der Lehrkraft, 13.12.2026)
+    if (goMk) { if (exam.checked) nc.examWant = true; save(); render(); return mkDialog(tab, nc); }
     if (exam.checked) { save(); render(); return editExam(tab, nc); }
   } else {
     col.name = name.value.trim(); col.catId = cat.value; col.half = +half.value; col.factor = +factor.value; col.sign = sign.checked; col.scan = scan.checked; col.m = nowIso();
+    if (exam.checked && !col.exam) col.examWant = true; else delete col.examWant;
     if (goMk) { save(); render(); return mkDialog(tab, col); }
     if (exam.checked && !col.exam) { save(); render(); return editExam(tab, col); }
     if (!exam.checked && col.exam && await confirmDlg('Erwartungshorizont entfernen', 'Erwartungshorizont von „' + col.name + '“ entfernen? Eingetragene Noten und Punkte bleiben.')) delete col.exam;
@@ -3638,7 +3648,7 @@ async function scanSync() {
     for (const name of names) {
       const buf = await scanStore('readonly', s => s.get(name));
       if (!buf) continue;
-      const r = await fetch(SCAN_DIR + encodeURIComponent(name) + ':/content', { method: 'PUT', headers: { ...headers, 'Content-Type': 'image/jpeg' }, body: buf });
+      const r = await fetch(SCAN_DIR + encodeURIComponent(name) + ':/content', { method: 'PUT', headers: { ...headers, 'Content-Type': /\.docx$/i.test(name) ? 'application/octet-stream' : 'image/jpeg' }, body: buf });
       if (!r.ok) throw await httpError(r);
       await scanStore('readwrite', s => s.delete(name));
     }
@@ -3873,8 +3883,10 @@ function examGradeStart(ex, g) {
   if (/-/.test(g)) return lo;
   return ex.tend ? lo + (hi - lo) / 3 : lo;
 }
-const EXAM_LEVEL_DEFAULT = { 2: [{ name: 'leicht', best: '2-' }, { name: 'schwer', best: '1' }],
-  3: [{ name: 'leicht', best: '3' }, { name: 'mittel', best: '2' }, { name: 'schwer', best: '1' }] };
+// Allgemein „Stufe 1“ (leichteste) bis „Stufe 3“, ohne Farben (Wunsch der Lehrkraft, 13.12.2026)
+const EXAM_LEVEL_DEFAULT = { 2: [{ name: 'Stufe 1', best: '2-' }, { name: 'Stufe 2', best: '1' }],
+  3: [{ name: 'Stufe 1', best: '3' }, { name: 'Stufe 2', best: '2' }, { name: 'Stufe 3', best: '1' }] };
+const lvTitel = l => (l.farbe ? '„' + l.farbe + '“' : l.name || '');   // ältere Entwürfe hatten Farben
 
 const examSolNames = tab => tab.columns.flatMap(c => ((c.exam && c.exam.sol) || []).map(s => s.name));
 async function editExam(tab, col, draft) {
@@ -3883,7 +3895,7 @@ async function editExam(tab, col, draft) {
   ex.sol = ex.sol || []; ex._added = ex._added || [];
   // Neue Arbeit: zuerst fragen, ob sie differenziert ist (bis zu 3 Stufen).
   if (!col.exam && !draft && !ex.diff) {
-    const n = await dlg('Differenzierte Arbeit?', h('p', {}, 'Gibt es die Aufgaben in mehreren Schwierigkeitsstufen, von denen die Schüler je Aufgabe eine wählen (z. B. leicht „orange“ und schwer „grün“)?'),
+    const n = await dlg('Differenzierte Arbeit?', h('p', {}, 'Gibt es die Aufgaben in mehreren Schwierigkeitsstufen, von denen die Schüler je Aufgabe eine wählen (Stufe 1 ist die leichteste)?'),
       [{ label: 'Nein', value: 1 }, { label: '2 Stufen', value: 2 }, { label: '3 Stufen', value: 3 }, { label: 'Abbrechen', value: null }]);
     if (n == null) return;
     if (n > 1) ex.diff = { levels: examCopy(EXAM_LEVEL_DEFAULT[n]) };
@@ -5831,11 +5843,110 @@ function mkBilder(spec) {
     const ziel = (a.stufen || []).length > 1 && a.stufen[b.stufe] ? a.stufen[b.stufe] : a; (ziel.bild = [].concat(ziel.bild || [])).push(b); });
   delete spec.bilder; return spec;
 }
+/* ---------- Layout-Vorlage (Wunsch der Lehrkraft, 13.12.2026) ----------
+   mk.lay = { id, name, art: "word" | "bild", datei | seiten [{ name, r }], a (Auswertung) }, je Fach gemerkt in tab.mkLay.
+   Word: Die Datei selbst ist die Grundlage – Kopfteil, Fußteil, Schrift, Ränder, Logo bleiben, nur die Aufgaben sind neu.
+   PDF/Scan: Korrifix beschreibt das Aussehen, mkDocx baut es nach. Ausgewertet wird nur einmal je Vorlage (a).
+   Gilt für das Blatt der Schüler; der Erwartungshorizont behält sein festes Aussehen. */
+const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const LAY_PLATZ = 'Platzhalter statt der alten Angaben: {fach}, {klasse}, {titel} (z. B. „2. HÜ“), {thema}. Datum, Name und Punktzahlen nie fest übernehmen, dafür Striche zum Ausfüllen (z. B. „Datum: ________“, „Punkte: ____“).';
+const LAY_WORD_SYSTEM = `Du bekommst eine Word-Arbeit einer Lehrkraft als nummerierte Liste ihrer Blöcke (B0, B1 …) und dazu die Texte aus Kopf- und Fußzeile. Die Datei dient als Layout-Vorlage für eine neue Arbeit: Der Kopfteil (Schule, Logo, Titel, Name, Datum, allgemeine Hinweise) und der Schlussteil (z. B. „Viel Erfolg“, Notenkasten) bleiben, die alten Aufgaben dazwischen werden ersetzt.
+- „kopf_bis“: Nummer des ersten Blocks, der zu den alten Aufgaben gehört. „schluss_ab“: Nummer des ersten Blocks nach den alten Aufgaben; gibt es keinen Schlussteil, die Gesamtzahl der Blöcke.
+- „titel_block“: ein Block, der die Überschrift einer Aufgabe ist (z. B. „Aufgabe 1: …“), sonst -1. „text_block“: ein Block mit normalem Aufgabentext, sonst -1.
+- „muster“: so sieht die Überschrift einer Aufgabe aus, mit {n} für die Nummer und {t} für den Titel, z. B. „Aufgabe {n}: {t}“ oder „{n}. {t}“. Keine Punkte.
+- „antwort“: Platz für Antworten in der Vorlage: „linien“, „kaestchen“ oder „frei“ (gemischt oder nicht erkennbar).
+- „kasten“: true, wenn jede Aufgabe in einem eigenen Rahmen steht.
+- „ersetzen“: jede Stelle im Kopf-, Schluss-, Kopfzeilen- oder Fußzeilentext, die zur alten Arbeit gehört: „alt“ wörtlich wie angegeben (innerhalb eines Absatzes bzw. einer Tabellenzelle, möglichst kurz), „neu“ mit Platzhaltern. ${LAY_PLATZ} Schulname und feste Beschriftungen nicht ersetzen.`;
+const LAY_WORD_SCHEMA = { type: 'object', additionalProperties: false, required: ['kopf_bis', 'schluss_ab', 'titel_block', 'text_block', 'muster', 'antwort', 'kasten', 'ersetzen'],
+  properties: { kopf_bis: { type: 'integer' }, schluss_ab: { type: 'integer' }, titel_block: { type: 'integer' }, text_block: { type: 'integer' }, muster: { type: 'string' },
+    antwort: { type: 'string', enum: ['linien', 'kaestchen', 'frei'] }, kasten: { type: 'boolean' },
+    ersetzen: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['alt', 'neu'], properties: { alt: { type: 'string' }, neu: { type: 'string' } } } } } };
+const LAY_BILD_SYSTEM = `Du bekommst eine Arbeit einer Lehrkraft als Bild. Sie dient als Layout-Vorlage: Beschreibe nur das Aussehen, nicht den Inhalt der Aufgaben. Handschrift und Korrekturen ignorieren.
+- „schrift“: die ähnlichste Schriftart. „groesse“: Schriftgröße des Aufgabentexts in Punkt (meist 10 bis 12).
+- „kopf“: der Kopfteil über den Aufgaben als Zeilen mit Zellen von links nach rechts; „breite“ = Anteil der Zeile in Prozent (je Zeile zusammen 100), „groesse“ = Schriftgröße in Punkt, „ausrichtung“ links, mitte oder rechts. ${LAY_PLATZ} Schulname und feste Beschriftungen wörtlich. „kopf_rahmen“: „gitter“ (alle Zellen umrandet), „aussen“, „unten“ (nur Strich darunter) oder „ohne“.
+- „muster“: Überschrift einer Aufgabe mit {n} für die Nummer und {t} für den Titel, z. B. „Aufgabe {n}: {t}“ oder „{n}) {t}“. Keine Punkte. „titel_fett“, „titel_unterstrichen“, „titel_groesse“ in Punkt.
+- „kasten“: true, wenn jede Aufgabe in einem eigenen Rahmen steht. „spalten“: 2, wenn die Aufgaben in zwei Spalten nebeneinander stehen, sonst 1.
+- „antwort“: Platz für Antworten: „linien“, „kaestchen“ oder „frei“ (gemischt oder nicht erkennbar).
+- „fuss“: Text in der Fußzeile ohne Seitenzahl, sonst leer. „schluss“: Satz am Ende (z. B. „Viel Erfolg!“), sonst leer.`;
+const LAY_BILD_SCHEMA = { type: 'object', additionalProperties: false, required: ['schrift', 'groesse', 'kopf', 'kopf_rahmen', 'muster', 'titel_fett', 'titel_unterstrichen', 'titel_groesse', 'kasten', 'spalten', 'antwort', 'fuss', 'schluss'],
+  properties: { schrift: { type: 'string', enum: ['Calibri', 'Arial', 'Times New Roman', 'Cambria', 'Verdana', 'Comic Sans MS', 'Century Gothic'] }, groesse: { type: 'number' },
+    kopf: { type: 'array', items: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text', 'breite', 'fett', 'groesse', 'ausrichtung'],
+      properties: { text: { type: 'string' }, breite: { type: 'number' }, fett: { type: 'boolean' }, groesse: { type: 'number' }, ausrichtung: { type: 'string', enum: ['links', 'mitte', 'rechts'] } } } } },
+    kopf_rahmen: { type: 'string', enum: ['gitter', 'aussen', 'unten', 'ohne'] }, muster: { type: 'string' }, titel_fett: { type: 'boolean' }, titel_unterstrichen: { type: 'boolean' }, titel_groesse: { type: 'number' },
+    kasten: { type: 'boolean' }, spalten: { type: 'integer', enum: [1, 2] }, antwort: { type: 'string', enum: ['linien', 'kaestchen', 'frei'] }, fuss: { type: 'string' }, schluss: { type: 'string' } } };
+const layBlob = async name => { const r = await fetch(await scanBlobUrl(name)); if (!r.ok) throw new Error('Die Vorlage konnte nicht geladen werden.'); return r.blob(); };
+const wText = el => [...el.getElementsByTagNameNS(W_NS, 't')].map(t => t.textContent).join('');
+const wKids = (el, n) => [...el.children].filter(c => c.namespaceURI === W_NS && c.localName === n);
+async function layOpen(blob) {
+  const Z = await mkZip(); let z;
+  try { z = await Z.loadAsync(blob); } catch (e) { throw new Error('Die Vorlage ist keine lesbare Word-Datei (.docx).'); }
+  const xml = z.file('word/document.xml') ? new DOMParser().parseFromString(await z.file('word/document.xml').async('string'), 'application/xml') : null;
+  const body = xml && xml.getElementsByTagNameNS(W_NS, 'body')[0];
+  if (!body) throw new Error('Die Vorlage ist keine lesbare Word-Datei (.docx).');
+  return { z, xml, body, blocks: [...body.children].filter(c => c.localName !== 'sectPr') };
+}
+/* Blöcke der Word-Vorlage als Text für die Auswertung. */
+async function layBlocks(blob) {
+  const { z, blocks } = await layOpen(blob);
+  const out = blocks.map((b, i) => {
+    const ps = b.getElementsByTagNameNS(W_NS, 'pStyle')[0], st = ps ? ps.getAttributeNS(W_NS, 'val') : '';
+    const t = b.localName === 'tbl' ? [...b.getElementsByTagNameNS(W_NS, 'tc')].slice(0, 24).map(wText).join(' | ') : wText(b);
+    return 'B' + i + ' [' + [b.localName === 'tbl' ? 'Tabelle' : 'Absatz', st, b.getElementsByTagNameNS(W_NS, 'b').length && 'fett', b.getElementsByTagNameNS('*', 'blip').length && 'Bild'].filter(Boolean).join(', ') + '] ' + t.slice(0, 300);
+  });
+  for (const n of Object.keys(z.files).filter(n => /^word\/(header|footer)\d*\.xml$/.test(n))) {
+    const t = wText(new DOMParser().parseFromString(await z.file(n).async('string'), 'application/xml')).trim();
+    if (t) out.push((/header/.test(n) ? 'Kopfzeile' : 'Fußzeile') + ': ' + t.slice(0, 300));
+  }
+  return 'Anzahl Blöcke: ' + blocks.length + '\n' + out.join('\n').slice(0, 40000);
+}
+async function layRead(lay) {
+  if (lay.a) return lay.a;
+  if (lay.art === 'word') lay.a = await mkKIJson(LAY_WORD_SYSTEM, LAY_WORD_SCHEMA, [{ type: 'text', text: await layBlocks(await layBlob(lay.datei)) }]);
+  else {
+    const content = [{ type: 'text', text: 'Die Layout-Vorlage:' }];
+    for (let i = 0; i < Math.min(2, lay.seiten.length); i++) content.push(...await examImage(lay.seiten[i].name, lay.seiten[i].r || 0, 'Vorlage Seite ' + (i + 1)));
+    lay.a = await mkKIJson(LAY_BILD_SYSTEM, LAY_BILD_SCHEMA, content);
+  }
+  return lay.a;
+}
+/* Text in Word-Absätzen ersetzen, auch wenn er auf mehrere Schnipsel verteilt ist. */
+function layReplace(root, list) {
+  for (const p of root.getElementsByTagNameNS(W_NS, 'p')) for (const { alt, neu } of list) {
+    if (!alt || alt === neu) continue;
+    const ts = [...p.getElementsByTagNameNS(W_NS, 't')].filter(t => { let q = t.parentNode; while (q && q.localName !== 'p') q = q.parentNode; return q === p; });
+    const at = ts.map(t => t.textContent).join('').indexOf(alt); if (at < 0) continue;
+    let pos = 0, put = false;
+    for (const t of ts) {
+      const s = t.textContent, a = Math.max(0, at - pos), b = Math.min(s.length, at + alt.length - pos); pos += s.length;
+      if (b <= a) continue;
+      t.textContent = s.slice(0, a) + (put ? '' : neu) + s.slice(b); put = true; t.setAttribute('xml:space', 'preserve');
+    }
+  }
+}
+/* Schrift und Absatzform eines Blocks der Vorlage, damit neue Aufgaben genauso aussehen. */
+function layForm(b) {
+  const p = !b ? null : b.localName === 'p' ? b : [...b.getElementsByTagNameNS(W_NS, 'p')].find(q => wText(q).trim());
+  if (!p) return { p: {}, r: {} };
+  const s = new XMLSerializer(), part = (el, names) => { const o = {}; if (el) for (const n of names) { const c = wKids(el, n)[0]; if (c) o[n] = s.serializeToString(c); } return o; };
+  const run = [...p.getElementsByTagNameNS(W_NS, 'r')].find(r => wText(r).trim());
+  return { p: part(wKids(p, 'pPr')[0], ['pStyle', 'spacing']), r: part(run && wKids(run, 'rPr')[0], ['rStyle', 'rFonts', 'b', 'i', 'color', 'sz', 'u']) };
+}
+const layFill = (t, k) => String(t || '').replace(/\{(fach|klasse|titel|thema)\}/g, (m, n) => k[n] || '');
 /* Word-Datei aus der Beschreibung bauen (Aufbau wie word-bauen.ps1: Kopfzeile 3×3, Aufgaben, Linien/Kästchen, Stufen nebeneinander).
    Wünsche der Lehrkraft (02.12.2026): Punkte nur im Erwartungshorizont; jede Aufgabe bleibt zusammen (kein Umbruch mitten
    in Kästchen, Stufen-Tabelle oder Bild); im Erwartungshorizont gezeichnete Koordinatensysteme („bild“). */
-async function mkDocx(spec, erw) {
+async function mkDocx(spec, erw, lay) {
   const Z = await mkZip();
+  // Layout-Vorlage: A = Auswertung; V = geöffnete Word-Vorlage; TF/XF = Form von Aufgabentitel und Text
+  const A = !erw && lay && lay.a ? lay.a : null, V = A && lay.art === 'word' ? await layOpen(await layBlob(lay.datei)) : null;
+  const N = V ? V.blocks.length : 0, kopfBis = V ? Math.max(0, Math.min(N, A.kopf_bis)) : 0, schlussAb = V ? Math.max(kopfBis, Math.min(N, A.schluss_ab)) : 0;
+  const TF = V ? layForm(V.blocks[A.titel_block]) : null, XF = V ? layForm(V.blocks[A.text_block]) : null;
+  const gr = A && !V ? Math.round(Math.max(8, Math.min(16, +A.groesse || 11)) * 2) : 22, mehrspaltig = !!A && !V && A.spalten === 2 && !((spec.stufen || []).filter(Boolean).length > 1);
+  const sect = V && [...V.body.children].find(c => c.localName === 'sectPr'), wnum = (el, n, at, d) => { const c = el && wKids(el, n)[0], v = c && parseInt(c.getAttributeNS(W_NS, at), 10); return v > 0 ? v : d; };
+  // nutzbare Breite in Twips → Zahl der Rechenkästchen je Zeile (ohne Vorlage 34)
+  const satz = V && sect ? wnum(sect, 'pgSz', 'w', 11906) - wnum(sect, 'pgMar', 'left', 1134) - wnum(sect, 'pgMar', 'right', 1020) : 9752;
+  const spBreite = V && wnum(sect, 'cols', 'num', 1) > 1 ? Math.floor((satz - wnum(sect, 'cols', 'space', 708)) / 2) : mehrspaltig ? Math.floor((satz - 400) / 2) : satz;
+  const innen = spBreite - (A && A.kasten ? 240 : 0), KC = Math.max(8, Math.min(60, Math.floor(innen / 283))), CM = Math.min(16, innen / 567 - 0.3);
   const zeig = erw || !!spec.punkte_zeigen, imgs = [];
   // Bild als eingebettete Grafik; 1 Einheit = b.cm, höchstens maxCm breit
   const pic = async (b, maxCm) => {
@@ -5853,9 +5964,13 @@ async function mkDocx(spec, erw) {
   const pics = async (o, wo, maxCm) => { let r = ''; for (const b of [].concat(o.bild || [])) if (b && b.aktiv !== false && (b.wo === 'aufgabe') === (wo === 'aufgabe') && (wo === 'aufgabe' || erw)) r += await pic(b, maxCm); return r; };
   const X = t => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const GRAU = 'A6A6A6', BLAU = '003366';
-  const run = (t, o = {}) => '<w:r><w:rPr>' + (o.b ? '<w:b/>' : '') + (o.c ? '<w:color w:val="' + o.c + '"/>' : '') + '<w:sz w:val="' + (o.sz || 22) + '"/></w:rPr>' +
+  const rpr = o => { const f = V && (o.titel ? TF : XF);
+    if (f) return (f.r.rStyle || '') + (f.r.rFonts || '') + (o.b && !o.titel ? '<w:b/>' : f.r.b || '') + (f.r.i || '') + (o.c ? '<w:color w:val="' + o.c + '"/>' : f.r.color || '') + (f.r.sz || '') + (f.r.u || '');
+    return ((o.titel && A ? A.titel_fett : o.b) ? '<w:b/>' : '') + (o.c ? '<w:color w:val="' + o.c + '"/>' : '') + '<w:sz w:val="' + (o.titel && A ? Math.round(Math.max(8, Math.min(24, +A.titel_groesse || 12)) * 2) : o.sz || gr) + '"/>' + (o.titel && A && A.titel_unterstrichen ? '<w:u w:val="single"/>' : ''); };
+  const run = (t, o = {}) => '<w:r><w:rPr>' + rpr(o) + '</w:rPr>' +
     String(t == null ? '' : t).split('\n').map(x => '<w:t xml:space="preserve">' + X(x) + '</w:t>').join('<w:br/>') + '</w:r>';
-  const par = (t, o = {}) => '<w:p><w:pPr>' + (o.keep ? '<w:keepNext/>' : '') + '<w:spacing w:before="' + (o.before || 0) + '" w:after="' + (o.after == null ? 80 : o.after) + '"/>' +
+  const par = (t, o = {}) => '<w:p><w:pPr>' + (V ? (o.titel ? TF : XF).p.pStyle || '' : '') + (o.keep ? '<w:keepNext/>' : '') +
+    (V && t !== '' && (o.titel ? TF : XF).p.spacing || '<w:spacing w:before="' + (o.before || 0) + '" w:after="' + (o.after == null ? 80 : o.after) + '"/>') +
     (o.jc ? '<w:jc w:val="' + o.jc + '"/>' : '') + '</w:pPr>' + (t === '' ? '' : run(t, o)) + '</w:p>';
   const tiny = '<w:p><w:pPr><w:keepNext/><w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="4"/></w:rPr></w:pPr></w:p>';
   const tiny0 = '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="4"/></w:rPr></w:pPr></w:p>';   // ohne Zusammenhalten (Word wird sonst bei großen Kästchenfeldern sehr langsam)
@@ -5864,7 +5979,8 @@ async function mkDocx(spec, erw) {
     Array.from({ length: Math.max(1, n) }, () => '<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="454" w:hRule="exact"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="5000" w:type="pct"/></w:tcPr>' + tiny + '</w:tc></w:tr>').join('') + '</w:tbl>';
   const grid = (rows, cols) => '<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/><w:tblBorders>' + border(4, GRAU) + '</w:tblBorders></w:tblPr><w:tblGrid>' + '<w:gridCol w:w="283"/>'.repeat(cols) + '</w:tblGrid>' +
     Array.from({ length: Math.max(2, rows) }, () => '<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="283" w:hRule="exact"/></w:trPr>' + '<w:tc><w:tcPr><w:tcW w:w="283" w:type="dxa"/></w:tcPr>' + tiny + '</w:tc>' + ('<w:tc><w:tcPr><w:tcW w:w="283" w:type="dxa"/></w:tcPr>' + tiny0 + '</w:tc>').repeat(cols - 1) + '</w:tr>').join('') + '</w:tbl>';
-  const answer = (an, cols, dflt) => !an || an.art === 'linien' ? lines(an && an.n ? an.n : dflt) : an.art === 'kaestchen' ? grid(an.n || 6, cols) : '';
+  const answer = (an, cols, dflt) => { const art = !an ? 'linien' : an.art !== 'keine' && A && A.antwort !== 'frei' ? A.antwort : an.art, n = an && an.n ? Math.round(an.n * (art === an.art ? 1 : art === 'linien' ? 0.6 : 1.6)) : 0;
+    return art === 'linien' ? lines(n || dflt) : art === 'kaestchen' ? grid(n || 6, cols) : ''; };
   const teil = t => (t.text || '') + (zeig && t.punkte != null && t.punkte !== '' ? '  (' + mkPkt(t.punkte) + ' P.)' : '');
   const k = spec.kopf || {}, L = (spec.stufen || []).filter(Boolean), total = mkSum(spec);
   const cell = (t, o = {}) => '<w:tc><w:tcPr><w:tcW w:w="1666" w:type="pct"/><w:vAlign w:val="center"/></w:tcPr>' + par(t, Object.assign({ after: 0 }, o)) + '</w:tc>';
@@ -5873,47 +5989,98 @@ async function mkDocx(spec, erw) {
     row([cell(((k.fach || '') + ' ' + (k.klasse || '')).trim(), { b: true }), cell((erw ? 'Erwartungshorizont – ' : '') + (k.titel || ''), { b: true, sz: 26, jc: 'center' }), cell('Datum:')]) +
     row([cell('Name:'), cell(k.thema ? 'Thema: ' + k.thema : ''), cell('Klasse: ' + (k.klasse || ''))]) +
     row([cell(zeig ? 'Punkte:          von ' + mkPkt(total) : 'Punkte:'), cell('Note:'), cell('Unterschrift:')]) + '</w:tbl>' + par('');
+  const striche = (sz, seiten) => seiten.map(s => '<w:' + s + ' w:val="single" w:sz="' + sz + '" w:color="000000"/>').join('');
+  if (A && !V) {   // Kopfteil nach der Vorlage (PDF/Scan)
+    const jc = { links: 'left', mitte: 'center', rechts: 'right' }, rand = { gitter: ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'], aussen: ['top', 'left', 'bottom', 'right'], unten: ['bottom'], ohne: [] }[A.kopf_rahmen] || [];
+    const zeilen = (A.kopf || []).filter(z => z && z.length);
+    if (zeilen.length) body = zeilen.map((z, zi) => {   // je Zeile eine Tabelle, damit die Spalten verschieden breit sein dürfen
+      const sum = z.reduce((s, c) => s + (+c.breite || 0), 0) || z.length, letzte = zi === zeilen.length - 1;
+      const r = A.kopf_rahmen === 'aussen' ? rand.filter(s => !(s === 'top' && zi) && !(s === 'bottom' && !letzte)) : A.kopf_rahmen === 'unten' && !letzte ? [] : rand;
+      const ws = z.map(c => Math.round(satz * (+c.breite || sum / z.length) / sum));
+      return '<w:tbl><w:tblPr><w:tblW w:w="' + satz + '" w:type="dxa"/><w:tblBorders>' + striche(6, r) + '</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>' + ws.map(w => '<w:gridCol w:w="' + w + '"/>').join('') + '</w:tblGrid><w:tr><w:trPr><w:trHeight w:val="400"/></w:trPr>' +
+        z.map((c, ci) => '<w:tc><w:tcPr><w:tcW w:w="' + ws[ci] + '" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>' + par(layFill(c.text, k), { b: c.fett, sz: Math.round(Math.max(7, Math.min(28, +c.groesse || 11)) * 2), jc: jc[c.ausrichtung], after: 0 }) + '</w:tc>').join('') + '</w:tr></w:tbl>';
+    }).join('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>') + par('');
+  }
+  if (V) body = '';
   if (spec.hinweis) body += par(spec.hinweis, { sz: 20, after: 120 });
-  if (L.length > 1 && !erw) body += par('Entscheide dich bei jeder Aufgabe neu für eine Stufe (' + L.map(l => l.name + ' „' + (l.farbe || '') + '“').join(', ') + ') und kreuze das Kästchen an.', { sz: 20, after: 120 });
-  if (L.length > 1 && erw) body += par('Stufen: ' + L.map(l => l.name + ' („' + (l.farbe || '') + '“, nur diese Stufe: höchstens Note ' + l.best + ')').join('; '), { sz: 20, after: 120 });
-  const aufg = spec.aufgaben || [];
+  if (L.length > 1 && !erw) body += par('Entscheide dich bei jeder Aufgabe neu für eine Stufe (' + L.map(l => l.name + (l.farbe ? ' „' + l.farbe + '“' : '')).join(', ') + ') und kreuze das Kästchen an.', { sz: 20, after: 120 });
+  if (L.length > 1 && erw) body += par('Stufen: ' + L.map(l => l.name + ' (' + (l.farbe ? '„' + l.farbe + '“, ' : '') + 'nur diese Stufe: höchstens Note ' + l.best + ')').join('; '), { sz: 20, after: 120 });
+  // Abschnitte: Kopf einspaltig, Aufgaben zweispaltig (gleichmäßig verteilt), Schluss wieder einspaltig
+  const fuss = A && !V && String(A.fuss || '').trim() ? layFill(A.fuss, k) : '';
+  const abschnitt = sp => '<w:sectPr>' + (fuss ? '<w:footerReference w:type="default" r:id="rFuss"/>' : '') + (mehrspaltig ? '<w:type w:val="continuous"/>' : '') + '<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="1020" w:bottom="850" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/>' + (sp > 1 ? '<w:cols w:num="2" w:space="400"/>' : '') + '</w:sectPr>';
+  const wechsel = sp => '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>' + abschnitt(sp) + '</w:pPr></w:p>';
+  if (mehrspaltig) body += wechsel(1);
+  const aufg = spec.aufgaben || [], muster = A && /\{n\}|\{t\}/.test(A.muster || '') ? A.muster : 'Aufgabe {n}: {t}';
   for (let i = 0; i < aufg.length; i++) {
+    const vorher = body; if (A && A.kasten) body = '';
     const a = aufg[i], sv = (a.stufen || []).filter(Boolean), diff = sv.length > 1;
     // Alle Absätze einer Aufgabe „mit dem nächsten zusammenhalten“, Tabellenzeilen nicht teilen → die Aufgabe rückt notfalls ganz auf die nächste Seite.
-    body += par('Aufgabe ' + (i + 1) + ': ' + (a.titel || '') + (zeig ? '  (' + (diff ? sv.map(v => mkPkt(v.punkte)).join(' / ') : mkPkt(a.punkte)) + ' P.)' : ''), { b: true, sz: 24, before: 200, after: 60, keep: true });
+    body += par(muster.replace('{n}', i + 1).replace('{t}', () => a.titel || '') + (zeig ? '  (' + (diff ? sv.map(v => mkPkt(v.punkte)).join(' / ') : mkPkt(a.punkte)) + ' P.)' : ''), { b: true, titel: true, sz: 24, before: A && A.kasten ? 60 : 200, after: 60, keep: true });
     if (!diff) {
       if (a.text) body += par(a.text, { keep: true });
-      body += await pics(a, 'aufgabe', 16);
+      body += await pics(a, 'aufgabe', CM);
       (a.teile || []).forEach(t => { body += par(teil(t), { keep: true }); });
       const bild = await pics(a, 'loesung', 16);
-      body += erw ? par('Erwartung: ' + (a.erwartung || ''), { c: BLAU, after: 120, keep: !!bild }) + bild + (bild ? par('') : '') : answer(a.antwort, 34, 4) + par('');
+      body += erw ? par('Erwartung: ' + (a.erwartung || ''), { c: BLAU, after: 120, keep: !!bild }) + bild + (bild ? par('') : '') : answer(a.antwort, KC, 4) + (A && A.kasten ? tiny0 : par(''));
     } else {
       if (a.text && !sv.some(v => v.text === a.text)) body += par(a.text, { keep: true });
       body += await pics(a, 'aufgabe', 16);
       const w = Math.floor(5000 / sv.length), cells = [];
       for (let j = 0; j < sv.length; j++) {
         const v = sv[j], lv = L[j] || {};
-        let c = par('„' + (lv.farbe || lv.name || '') + '“  ' + (erw ? '' : '☐  ') + (zeig ? '(' + mkPkt(v.punkte) + ' P.)' : ''), { b: true, after: 60, keep: true });
+        let c = par((lvTitel(lv) || 'Stufe ' + (j + 1)) + '  ' + (erw ? '' : '☐  ') + (zeig ? '(' + mkPkt(v.punkte) + ' P.)' : ''), { b: true, after: 60, keep: true });
         if (v.text) c += par(v.text, { after: 60, keep: true });
         c += await pics(v, 'aufgabe', 16 / sv.length - 0.6);
         (v.teile || []).forEach(t => { c += par(teil(t), { after: 60, keep: true }); });
-        c += erw ? par('Erwartung: ' + (v.erwartung || ''), { c: BLAU, after: 60, keep: true }) + ((await pics(v, 'loesung', 16 / sv.length - 0.6)) || tiny) : answer(v.antwort, Math.floor(16 / sv.length * 2), 5) + tiny;
+        c += erw ? par('Erwartung: ' + (v.erwartung || ''), { c: BLAU, after: 60, keep: true }) + ((await pics(v, 'loesung', 16 / sv.length - 0.6)) || tiny) : answer(v.antwort, Math.max(5, Math.min(Math.floor(16 / sv.length * 2), Math.floor(innen / 283 / sv.length) - 1)), 5) + tiny;
         cells.push('<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="pct"/></w:tcPr>' + c + '</w:tc>');
       }
       body += '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>' + border(4, '000000') + '</w:tblBorders><w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tr><w:trPr><w:cantSplit/></w:trPr>' + cells.join('') + '</w:tr></w:tbl>' + (await pics(a, 'loesung', 16)) + par('');
     }
+    if (A && A.kasten) body = vorher + '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>' + striche(6, ['top', 'left', 'bottom', 'right']) + '</w:tblBorders><w:tblCellMar><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="5000" w:type="pct"/></w:tcPr>' + body + '</w:tc></w:tr></w:tbl>' + par('', { after: 60 });
   }
-  body += erw ? par('Gesamt: ' + mkPkt(total) + ' Punkte', { b: true }) : par(spec.schluss || 'Viel Erfolg!', { b: true, jc: 'center', before: 240 });
+  if (V) return layPack(V, A, k, body, imgs, kopfBis, schlussAb);
+  if (mehrspaltig) body += wechsel(2);
+  body += erw ? par('Gesamt: ' + mkPkt(total) + ' Punkte', { b: true }) : par((A && A.schluss) || spec.schluss || 'Viel Erfolg!', { b: true, jc: 'center', before: 240 });
+
   const doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>' + body +
-    '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="1020" w:bottom="850" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>';
+    abschnitt(1) + '</w:body></w:document>';
   const z = new Z();
-  z.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>');
+  z.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' + (fuss ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : '') + '</Types>');
+  if (fuss) z.file('word/footer1.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="' + W_NS + '">' + par(fuss, { sz: 18, jc: 'center', after: 0 }) + '</w:ftr>');
   z.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
-  z.file('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' + imgs.map(m => '<Relationship Id="rImg' + m.id + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/bild' + m.id + '.png"/>').join('') + '</Relationships>');
+  z.file('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' + (fuss ? '<Relationship Id="rFuss" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' : '') + imgs.map(m => '<Relationship Id="rImg' + m.id + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/bild' + m.id + '.png"/>').join('') + '</Relationships>');
   imgs.forEach(m => z.file('word/media/bild' + m.id + '.png', m.blob));
-  z.file('word/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/><w:sz w:val="22"/><w:lang w:val="de-DE"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="80" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Standard"><w:name w:val="Normal"/></w:style></w:styles>');
+  z.file('word/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/><w:sz w:val="22"/>'.replace(/Calibri/g, (A && A.schrift) || 'Calibri') + '<w:lang w:val="de-DE"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="80" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Standard"><w:name w:val="Normal"/></w:style></w:styles>');
   z.file('word/document.xml', doc);
   return z.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+}
+/* Neue Aufgaben in die Word-Vorlage der Lehrkraft setzen: alte Aufgaben raus, Kopf- und Schlussteil bleiben. */
+async function layPack(V, A, k, body, imgs, kopfBis, schlussAb) {
+  const { z, xml, blocks } = V, R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', bleibt = i => i < kopfBis || i >= schlussAb;
+  const ers = (A.ersetzen || []).map(e => ({ alt: e.alt, neu: layFill(e.neu, k) })).sort((a, b) => b.alt.length - a.alt.length);
+  const frag = new DOMParser().parseFromString('<w:body xmlns:w="' + W_NS + '" xmlns:r="' + R + '" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' + body + '</w:body>', 'application/xml');
+  if (frag.getElementsByTagName('parsererror').length) throw new Error('Die Aufgaben ließen sich nicht in die Vorlage setzen.');
+  const ziel = blocks[schlussAb] || [...V.body.children].find(c => c.localName === 'sectPr') || null;
+  // Ein Abschnittswechsel am Ende des Aufgabenteils (z. B. nach zwei Spalten) muss bleiben
+  const wechsel = blocks.filter((b, i) => !bleibt(i) && b.localName === 'p' && b.getElementsByTagNameNS(W_NS, 'sectPr').length).pop();
+  blocks.forEach((b, i) => {
+    if (bleibt(i)) { const w = xml.createElement('x'); b.replaceWith(w); w.append(b); layReplace(w, ers); w.replaceWith(b); }
+    else if (b === wechsel) [...b.children].forEach(c => { if (c.localName !== 'pPr') c.remove(); });
+    else b.remove();
+  });
+  for (const n of [...frag.documentElement.children]) V.body.insertBefore(xml.importNode(n, true), wechsel || ziel);
+  for (const n of Object.keys(z.files).filter(n => /^word\/(header|footer)\d*\.xml$/.test(n))) {
+    const d = new DOMParser().parseFromString(await z.file(n).async('string'), 'application/xml'); layReplace(d, ers); z.file(n, new XMLSerializer().serializeToString(d));
+  }
+  z.file('word/document.xml', new XMLSerializer().serializeToString(xml));
+  let ct = await z.file('[Content_Types].xml').async('string'), rel = z.file('word/_rels/document.xml.rels') ? await z.file('word/_rels/document.xml.rels').async('string') : '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+  ct = ct.replace('wordprocessingml.template.main+xml', 'wordprocessingml.document.main+xml');
+  if (imgs.length && !/Extension="png"/i.test(ct)) ct = ct.replace(/(<Types[^>]*>)/, '$1<Default Extension="png" ContentType="image/png"/>');
+  rel = rel.replace(/<Relationships([^>]*)\/>/, '<Relationships$1></Relationships>').replace('</Relationships>', imgs.map(m => '<Relationship Id="rImg' + m.id + '" Type="' + R + '/image" Target="media/pbild' + m.id + '.png"/>').join('') + '</Relationships>');
+  imgs.forEach(m => z.file('word/media/pbild' + m.id + '.png', m.blob));
+  z.file('[Content_Types].xml', ct); z.file('word/_rels/document.xml.rels', rel);
+  return z.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: MK_DOCX });
 }
 /* Text einer Word-Datei: Absätze, Tabellenzellen mit „|“, eingefügte und gestrichene Stellen, Kommentare. */
 async function mkDocxText(blob) {
@@ -5981,6 +6148,63 @@ async function mkDocxPreview(blob) {
   };
   const body = (await xml('word/document.xml')).getElementsByTagNameNS(W, 'body')[0];
   return { el: h('div', { class: 'docprev' }, ...(body ? await block(body) : [h('p', {}, 'Leer.')])), urls };
+}
+/* Vorschau als PDF, Seite für Seite wie gedruckt (Wunsch der Lehrkraft, 13.12.2026). Reihenfolge: PDF, die schon daneben liegt
+   (vom Laptop) → OneDrive wandelt die Word-Datei um → sonst zeichnet docx-preview die Seiten im Browser nach. */
+const DOCXPREV_URL = 'https://cdn.jsdelivr.net/npm/docx-preview@0.3.5/dist/docx-preview.min.js';
+async function mkPdf(f, files) {
+  const base = n => n.replace(/\.[^.]+$/, ''), da = (files || []).find(x => /\.pdf$/i.test(x.name) && base(x.name) === base(f.name) && (x.lastModifiedDateTime || '') >= new Date(Date.parse(f.lastModifiedDateTime) - 5000).toISOString().slice(0, 19));
+  const ok = async r => { if (!r.ok) return null; const b = await r.blob(), kopf = new TextDecoder().decode(await b.slice(0, 5).arrayBuffer()); return kopf === '%PDF-' ? new Blob([b], { type: 'application/pdf' }) : null; };
+  if (da) try { const b = await ok(await fetch(da['@microsoft.graph.downloadUrl'])); if (b) return b; } catch (e) {}
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 25000);
+  try { return await ok(await fetch('https://graph.microsoft.com/v1.0/me/drive/items/' + encodeURIComponent(f.id) + '/content?format=pdf', { signal: ctl.signal, headers: { Authorization: 'Bearer ' + await getToken() } })); }
+  catch (e) { return null; } finally { clearTimeout(timer); }
+}
+async function pdfDoc(blob) {
+  if (!window.pdfjsLib) { try { await loadScript(PDFJS_URL); } catch (e) { throw new Error('PDFs lassen sich nur mit Internet anzeigen.'); } }
+  pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_URL.replace('pdf.min.js', 'pdf.worker.min.js');
+  return pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
+}
+async function mkPageView(docx, pdf) {
+  const box = h('div', { class: 'pgprev' });
+  if (pdf) {
+    const doc = await pdfDoc(pdf);
+    for (let i = 1; i <= doc.numPages; i++) {
+      const pg = await doc.getPage(i), v = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 1600 / v.width });
+      const cv = h('canvas', { role: 'img', 'aria-label': 'Seite ' + i + ' von ' + doc.numPages });
+      cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+      await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; box.append(cv);
+    }
+    return { el: box, urls: [] };
+  }
+  try {
+    await mkZip(); if (!window.docx) await loadScript(DOCXPREV_URL);
+    const inner = h('div', { class: 'pgdocx' }); box.append(inner);
+    await window.docx.renderAsync(docx, inner, null, { className: 'dx', inWrapper: false, useBase64URL: true, ignoreLastRenderedPageBreak: false });
+    const fit = () => { const s = inner.querySelector('section'); if (!s || !box.clientWidth) return; inner.style.zoom = 1; inner.style.zoom = Math.min(1.6, (box.clientWidth - 16) / s.offsetWidth); };
+    new ResizeObserver(fit).observe(box);
+    return { el: box, urls: [] };
+  } catch (e) { return mkDocxPreview(docx); }
+}
+/* Beschreibung (Aufgaben, Punkte, Lösungen) zur Fassung v<n>: vom Browser in „_ki“, vom Laptop in „_claude“. */
+async function mkSpecs(col) {
+  const out = [];
+  for (const dir of ['_ki', '_claude']) {
+    const r = await fetch(MK_ROOT + encodeURIComponent(col.id) + '/' + dir + ':/children?$top=200', { headers: { Authorization: 'Bearer ' + await getToken() } });
+    if (r.ok) for (const x of (await r.json()).value || []) { const m = /^spec-v(\d+)(-erwartung)?\.json$/.exec(x.name); if (m) out.push({ v: +m[1], eh: !!m[2], t: x.lastModifiedDateTime, url: x['@microsoft.graph.downloadUrl'], dir }); }
+  }
+  return out.sort((a, b) => b.v - a.v || b.eh - a.eh || (b.t || '').localeCompare(a.t || ''));
+}
+async function mkSpecLoad(x) { const r = await fetch(x.url); if (!r.ok) throw new Error('Die Beschreibung der Fassung konnte nicht geladen werden.'); return JSON.parse((await r.text()).replace(/^﻿/, '')); }
+const mkVer = n => { const m = /^(?:Leistung|Überprüfung|Vorschlag) v(\d+)\.docx$/i.exec(n); return m ? +m[1] : 0; };
+/* Fassung ohne erneute Anfrage übernehmen: Die Beschreibung liegt schon da. null = es gibt keine, oder die Word-Datei wurde danach geändert. */
+async function mkTake(cls, tab, col, f, files, force) {
+  const v = mkVer(f.name); if (!v) return null;
+  const x = (await mkSpecs(col)).find(s => s.v === v); if (!x) return null;
+  if (Date.parse(f.lastModifiedDateTime) - Date.parse(x.t) > (x.dir === '_ki' ? 2 : 15) * 60000) return null;
+  const spec = await mkSpecLoad(x), eh = files.find(y => y.name === 'Erwartungshorizont v' + v + '.docx');
+  let blob = null; if (eh) { const r = await fetch(eh['@microsoft.graph.downloadUrl']); if (r.ok) blob = await r.blob(); }
+  return mkToExam(cls, tab, col, spec, blob, { stufen: (spec.stufen || []).filter(Boolean) }, force);
 }
 /* Persona für das Erstellen von Überprüfungen (Wunsch der Lehrkraft, 03.12.2026): passt sich an Fach, Klassenstufe,
    Schulform, Bundesland („Meine Schule“) und den gewählten Anspruch an. Gleicher Text wie in der Anleitung am Laptop. */
@@ -6094,10 +6318,10 @@ function mkNoteView(t) {
 /* Gleich nach dem Erstellen oder Sichten wird die neueste Fassung zum Erwartungshorizont der Leistung (Wunsch der Lehrkraft,
    06.12.2026): Aufgaben mit Punkten, Auftrag und Erwartung, Zeichnungen als Musterlösung. Nur solange dort nichts Eigenes steht
    (leer, Platzhalter oder unverändert die letzte Übernahme) und niemand Punkte hat. „Abschließen“ ersetzt sie durch die endgültige Fassung. */
-async function mkToExam(cls, tab, col, spec, ehBlob, job) {
+async function mkToExam(cls, tab, col, spec, ehBlob, job, force) {
   const ex = col.exam, sig = e => JSON.stringify((e.tasks || []).map(t => [t.name, t.max, t.exp, t.lmax || null]));
   const bare = !ex || (ex.tasks.length <= 1 && !ex.tasks.some(t => (t.exp || '').trim())) || (ex.mkSig && ex.mkSig === sig(ex));
-  if (!bare || cls.students.some(s => getCell(tab, s.id, col.id + ':p'))) return false;
+  if (!force && (!bare || cls.students.some(s => getCell(tab, s.id, col.id + ':p')))) return false;
   const q = v => Math.max(0, Math.round((+v || 0) * 4) / 4);
   const part = s => [String(s.text || '').trim() && 'Auftrag: ' + String(s.text).trim(),
     (s.teile || []).length && 'Teile: ' + s.teile.map(t => String(t.text || '').trim() + ' (' + mkPkt(t.punkte) + ' P.)').join('; '),
@@ -6110,6 +6334,7 @@ async function mkToExam(cls, tab, col, spec, ehBlob, job) {
   if (!tasks.length) return false;
   col.exam = Object.assign({ sol: [], key: EXAM_KEY.slice(), tend: false }, ex || {}, { text: [spec.hinweis, spec.schluss].map(s => String(s || '').trim()).filter(Boolean).join('\n'), tasks });
   if (job.stufen && job.stufen.length > 1) col.exam.diff = { levels: job.stufen.map(l => ({ name: String(l.name || 'Stufe'), best: String(l.best || '1') })) };
+  else if (force) delete col.exam.diff;
   // Zeichnungen als Musterlösung (frühere automatische ersetzen, selbst abgelegte Seiten bleiben)
   try {
     const pages = await mkSolPages(ehBlob), auto = s => s.name.startsWith('scan-ml-'), alt = (col.exam.sol || []).filter(auto), neu = [];
@@ -6117,7 +6342,7 @@ async function mkToExam(cls, tab, col, spec, ehBlob, job) {
     if (alt.length) scanForget(alt.map(s => s.name));
     col.exam.sol = (col.exam.sol || []).filter(s => !auto(s)).concat(neu);
   } catch (e) {}
-  col.exam.mkSig = sig(col.exam);
+  col.exam.mkSig = sig(col.exam); delete col.examWant;
   col.scan = true; col.m = nowIso(); save(); render(); scanSync();
   return true;
 }
@@ -6128,7 +6353,7 @@ async function mkKI(cls, tab, col, mk, job, files) {
   const angaben = 'Fach: ' + job.kopf.fach + '\nKlasse: ' + job.kopf.klasse + '\nTitel: ' + job.kopf.titel + '\nThema: ' + (job.kopf.thema || '(frei)') +
     '\nArt: ' + (job.klausur ? 'Klassenarbeit/Klausur' : 'Test oder Hausübung') + '\nDauer: ' + (job.dauer ? job.dauer + ' Minuten' : '(nicht angegeben)') +
     '\nGesamtpunkte: ' + (job.punkte || '(frei, nach der Dauer)') +
-    '\nStufen: ' + (job.stufen ? job.stufen.map((l, i) => i + ' = ' + l.name + ' („' + (l.farbe || '') + '“, nur diese Stufe: höchstens Note ' + l.best + ')').join('; ') : 'keine') +
+    '\nStufen: ' + (job.stufen ? job.stufen.map((l, i) => i + ' = ' + l.name + ' (' + (l.farbe ? '„' + l.farbe + '“, ' : '') + 'nur diese Stufe: höchstens Note ' + l.best + ')').join('; ') : 'keine') +
     '\nKlassenstufe: ' + (job.klassenstufe || '(siehe Klasse)') + '\nAnspruch: ' + (job.anspruch || 'mittel') +
     '\nWünsche: ' + (job.wunsch || '(keine)');
   const loadF = async f => { const r = await fetch(f['@microsoft.graph.downloadUrl']); if (!r.ok) throw new Error('„' + f.name + '“ konnte nicht geladen werden.'); return r.blob(); };
@@ -6136,7 +6361,12 @@ async function mkKI(cls, tab, col, mk, job, files) {
     mkBilder(spec);
     spec.kopf = Object.assign({}, job.kopf, { punkte: mkSum(spec) }); spec.stufen = job.stufen || [];
     const v = (mk.v || 0) + 1;
-    await mkPut(col, label + ' v' + v + '.docx', await mkDocx(spec, false), MK_DOCX);
+    let lay = null;
+    if (mk.lay) try { await layRead(mk.lay); if (tab.mkLay && tab.mkLay.id === mk.lay.id && !tab.mkLay.a) tab.mkLay = { ...mk.lay, m: nowIso() }; lay = mk.lay; }
+      catch (e) { spec.hinweise_lehrkraft = 'Layout-Vorlage:\n- Nicht übernommen: ' + e.message + '\n' + (spec.hinweise_lehrkraft || ''); }
+    let blatt;
+    try { blatt = await mkDocx(spec, false, lay); } catch (e) { if (!lay) throw e; blatt = await mkDocx(spec, false); spec.hinweise_lehrkraft = 'Layout-Vorlage:\n- Nicht übernommen: ' + e.message + '\n' + (spec.hinweise_lehrkraft || ''); }
+    await mkPut(col, label + ' v' + v + '.docx', blatt, MK_DOCX);
     const ehBlob = await mkDocx(spec, true);
     await mkPut(col, 'Erwartungshorizont v' + v + '.docx', ehBlob, MK_DOCX);
     try { await mkToExam(cls, tab, col, spec, ehBlob, job); } catch (e) {}
@@ -6187,6 +6417,7 @@ SICHTEN: Die Lehrkraft hat die Fassung in Word überarbeitet und hochgeladen (Te
     col.exam.sol = (col.exam.sol || []).filter(s => !auto(s)).concat(neu);
     bild = neu.length ? ' Die gezeichneten Lösungen sind als Musterlösung übernommen.' : '';
   } catch (e) { bild = ' Die gezeichneten Lösungen konnten nicht übernommen werden: ' + e.message; }
+  delete col.examWant;
   col.scan = true; col.m = nowIso(); save(); render(); scanSync();
   await mkPut(col, 'Hinweise ' + stamp + '.txt', 'Übernommen: „' + f.name.replace(/\.docx$/i, '').replace(/^Überprüfung(?= v\d)/, 'Leistung') + '“ ist jetzt der Erwartungshorizont dieser Leistung (' + tasks.length + ' Aufgaben, ' + mkPkt(tasks.reduce((s, t) => s + t.max, 0)) + ' Punkte).' + bild, 'text/plain; charset=utf-8');
 }
@@ -6198,8 +6429,8 @@ async function mkSolPages(blob) {
   const list = []; let auf = '', st = '', loes = false;   // loes: steht nach „Erwartung:“, ist also eine Lösung
   for (const n of (await xml('word/document.xml')).getElementsByTagName('*')) {
     if (n.localName === 'p' && n.namespaceURI === W) {
-      const t = [...n.getElementsByTagNameNS(W, 't')].map(x => x.textContent).join('').trim(), a = /^Aufgabe \d+/.exec(t), s = /^„([^“]+)“/.exec(t);
-      if (a) { auf = a[0]; st = ''; loes = false; } else if (s && n.parentNode.localName === 'tc') { st = ', Stufe ' + s[1]; loes = false; } else if (/^Erwartung:/.test(t)) loes = true;
+      const t = [...n.getElementsByTagNameNS(W, 't')].map(x => x.textContent).join('').trim(), a = /^Aufgabe \d+/.exec(t), s = /^(?:„([^“]+)“|(Stufe \d)(?=\s|$))/.exec(t);
+      if (a) { auf = a[0]; st = ''; loes = false; } else if (s && n.parentNode.localName === 'tc') { st = ', ' + (s[2] || 'Stufe ' + s[1]); loes = false; } else if (/^Erwartung:/.test(t)) loes = true;
     } else if (n.localName === 'tbl') st = '';
     else if (n.localName === 'blip') { const f = z.file('word/' + rel.get(n.getAttributeNS(R, 'embed'))); if (f && /\.(png|jpe?g)$/i.test(f.name)) list.push({ t: (loes ? 'Lösung zu ' : 'Vorgabe zu ') + (auf || 'Aufgabe') + st, f }); }
   }
@@ -6218,7 +6449,9 @@ async function mkSolPages(blob) {
 async function mkDialog(tab, col) {
   const cls = S.classes.find(c => c.tabs.includes(tab));
   const mk = col.mk = Object.assign({ mat: [], titel: col.name, thema: '', dauer: '', punkte: '', wunsch: '', stufen: null,
-    stufe: ((cls && cls.name || '').match(/\d+/) || [''])[0], anspruch: 'mittel' }, col.mk || {});
+    stufe: ((cls && cls.name || '').match(/\d+/) || [''])[0], anspruch: 'mittel' }, col.mk || (tab.mkLay && tab.mkLay.id ? { lay: examCopy(tab.mkLay) } : {}));
+  // Frühere Vorgaben („leicht“, „orange“ …) heißen jetzt Stufe 1, 2, 3 – gilt für den nächsten Entwurf.
+  if (mk.stufen && mk.stufen.some(l => l.farbe)) mk.stufen = mk.stufen.map((l, i) => ({ name: 'Stufe ' + (i + 1), best: l.best }));
   const touch = () => { col.m = nowIso(); save(); };
   const msg = h('p', { class: 'hint' });
   // Material: Scans wie bei der Musterlösung (liegen in der OneDrive bei den Scans)
@@ -6258,6 +6491,69 @@ async function mkDialog(tab, col) {
     matBox.after(inp); inp.click();
   };
   drawMat();
+  // Layout-Vorlage: gibt nur das Aussehen vor (Word, PDF oder Scan), je Fach merkbar
+  const layBox = h('div', {}), layMsg = h('p', { class: 'hint' });
+  const layUsed = id => (tab.mkLay && tab.mkLay.id === id) || tab.columns.some(c => c !== col && c.mk && c.mk.lay && c.mk.lay.id === id);
+  const layFiles = l => l.art === 'word' ? [l.datei] : l.seiten.map(s => s.name);
+  const setLay = l => { const old = mk.lay; mk.lay = l; if (old && !layUsed(old.id) && (!l || l.id !== old.id)) scanForget(layFiles(old)); touch(); scanSync(); drawLay(); };
+  const merke = on => { tab.mkLay = on ? { ...examCopy(mk.lay), m: nowIso() } : { m: nowIso() }; save(); };
+  const newLay = l => { const war = !tab.mkLay || !tab.mkLay.id || (mk.lay && tab.mkLay.id === mk.lay.id); setLay(l); if (war) merke(true); drawLay(); };
+  const layScan = async () => {
+    const seiten = [];
+    await docScanner(null, null, null, null, { label: 'Layout-Vorlage', onPage: async buf => { const name = 'scan-' + uid() + '.jpg'; await scanStore('readwrite', s => s.put(buf, name)); seiten.push({ name, r: 0 }); } });
+    if (seiten.length) newLay({ id: uid(), name: 'Gescannte Vorlage', art: 'bild', seiten });
+  };
+  const layPick = () => {
+    const inp = h('input', { type: 'file', accept: '.docx,.dotx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf,image/*', hidden: true });
+    inp.addEventListener('change', async () => {
+      const f = inp.files[0]; inp.remove(); if (!f) return;
+      layMsg.textContent = 'Wird abgelegt …';
+      try {
+        const id = uid(), nm = f.name.replace(/\.[^.]+$/, '');
+        if (/\.do[ct]x$/i.test(f.name)) {
+          await layOpen(f);
+          const datei = 'vorlage-' + id + '.docx', buf = await f.arrayBuffer();
+          await scanStore('readwrite', s => s.put(buf, datei)); newLay({ id, name: nm, art: 'word', datei });
+        } else if (/\.do[ct]$/i.test(f.name)) throw new Error('Das alte Word-Format geht nicht. Bitte in Word als .docx speichern.');
+        else {
+          const seiten = [];
+          for (const buf of f.type === 'application/pdf' || /\.pdf$/i.test(f.name) ? (await scanPdf(f)).slice(0, 2) : [await scanShrink(f)]) { const name = 'scan-' + uid() + '.jpg'; await scanStore('readwrite', s => s.put(buf, name)); seiten.push({ name, r: 0 }); }
+          newLay({ id, name: nm, art: 'bild', seiten });
+        }
+        layMsg.textContent = '';
+      } catch (e) { layMsg.textContent = 'Konnte nicht abgelegt werden: ' + e.message; }
+    });
+    layBox.after(inp); inp.click();
+  };
+  const layShow = async () => {
+    const l = mk.lay; layMsg.textContent = 'Vorschau wird geladen …';
+    try {
+      let el;
+      if (l.art === 'word') el = (await mkPageView(await layBlob(l.datei), null)).el;
+      else {
+        el = h('div', { class: 'pgprev' });
+        for (const s of l.seiten) {
+          const cv = h('canvas', {}), img = new Image(), u = await scanBlobUrl(s.name); urls.push(u);
+          await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('Bild nicht lesbar')); img.src = u; });
+          scanDraw(cv, img, s.r || 0); el.append(cv);
+        }
+      }
+      layMsg.textContent = ''; const acts = [{ label: 'Schließen', value: null }]; acts.noFocus = true;
+      const zu = dlg(l.name, el, acts); el.closest('dialog').classList.add('prevdlg'); await zu;
+    } catch (e) { layMsg.textContent = 'Die Vorschau ging nicht: ' + e.message; }
+  };
+  const drawLay = () => {
+    const l = mk.lay, fach = tab.mkLay && tab.mkLay.id ? tab.mkLay : null;
+    layBox.replaceChildren(...(l ? [
+      h('div', { class: 'exrow inboxrow' }, h('button', { type: 'button', class: 'filelink grow', title: 'Vorschau öffnen', onclick: layShow }, h('b', {}, l.name), h('br'),
+        h('span', { class: 'hint' }, l.art === 'word' ? 'Word: Kopfzeile, Schrift und Ränder bleiben, nur die Aufgaben sind neu' : 'PDF oder Scan: wird möglichst ähnlich nachgebaut')),
+        iconBtn('trash', 'Vorlage entfernen', () => setLay(null))),
+      h('label', { class: 'switchrow' }, h('span', {}, 'Für dieses Fach merken', h('small', {}, 'Neue Leistungen in „' + tab.name + '“ beginnen mit dieser Vorlage')),
+        h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!(fach && fach.id === l.id), onchange: e => merke(e.target.checked) }))
+    ] : [h('div', { class: 'scantools' }, h('button', { type: 'button', onclick: layScan }, 'Scannen'), iconBtn('image', 'Word-Datei, PDF oder Bild auswählen', layPick),
+      fach ? h('button', { type: 'button', onclick: () => setLay(examCopy(fach)) }, '„' + fach.name + '“ nehmen') : null)]));
+  };
+  drawLay();
   const inTitel = h('input', { type: 'text', value: mk.titel, placeholder: 'z. B. 2. HÜ oder Klassenarbeit Nr. 1', oninput: e => { mk.titel = e.target.value; }, onchange: touch });
   const inThema = h('input', { type: 'text', value: mk.thema, placeholder: 'z. B. Brüche addieren', oninput: e => { mk.thema = e.target.value; }, onchange: touch });
   const inDauer = h('input', { type: 'text', inputmode: 'numeric', value: mk.dauer, placeholder: 'Minuten', oninput: e => { mk.dauer = e.target.value; }, onchange: touch });
@@ -6273,9 +6569,9 @@ async function mkDialog(tab, col) {
     // Beschriftung über der Auswahl (auf dem iPhone sonst zu schmal)
     diffBox.replaceChildren(
       field('Schwierigkeitsstufen',
-        h('select', { 'aria-label': 'Stufen', onchange: e => { const k = +e.target.value; mk.stufen = k > 1 ? examCopy(EXAM_LEVEL_DEFAULT[k]).map((l, i, a) => Object.assign(l, { farbe: k === 2 ? ['orange', 'grün'][i] : ['orange', 'gelb', 'grün'][i] })) : null; touch(); drawDiff(); } },
+        h('select', { 'aria-label': 'Stufen', onchange: e => { const k = +e.target.value; mk.stufen = k > 1 ? examCopy(EXAM_LEVEL_DEFAULT[k]) : null; touch(); drawDiff(); } },
           [1, 2, 3].map(k => h('option', { value: k, selected: k === n }, k === 1 ? 'nicht differenziert' : k + ' Stufen')))),
-      ...(L ? L.slice(0, -1).map(lv => field('Nur „' + lv.name + '“ (' + (lv.farbe || '') + '): höchstens Note',
+      ...(L ? L.slice(0, -1).map(lv => field('Nur ' + lv.name + ': höchstens Note',
         h('select', { onchange: e => { lv.best = e.target.value; touch(); } }, GR.map(g => h('option', { value: g, selected: g === lv.best }, g.replace('-', '−')))))) : []));
   };
   drawDiff();
@@ -6295,21 +6591,26 @@ async function mkDialog(tab, col) {
   // Antippen: Vorschau im Pultbuch. Herunterladen: die Word-Datei zum Bearbeiten.
   const preview = async f => {
     fileMsg.textContent = 'Vorschau wird geladen …';
-    let blob, pv;
-    try { blob = await loadFile(f); pv = await mkDocxPreview(blob); fileMsg.textContent = ''; } catch (e) { fileMsg.textContent = 'Die Vorschau ging nicht: ' + e.message; return; }
+    let blob, pv, pdf;
+    try { [blob, pdf] = await Promise.all([loadFile(f), mkPdf(f, files)]); pv = await mkPageView(blob, pdf); fileMsg.textContent = ''; } catch (e) { fileMsg.textContent = 'Die Vorschau ging nicht: ' + e.message; return; }
     const file = new File([blob], f.name, { type: MK_DOCX });
-    const acts = [{ label: 'Schließen', value: null }, { label: 'Herunterladen', fn: () => { shareOrDownload([file]).catch(() => {}); return KEEP; } }]; acts.noFocus = true;
-    await dlg(docName(f), pv.el, acts);
+    const acts = [{ label: 'Schließen', value: null }, pdf ? { label: 'PDF sichern', fn: () => { shareOrDownload([new File([pdf], docName(f) + '.pdf', { type: 'application/pdf' })]).catch(() => {}); return KEEP; } } : null,
+      { label: 'Word-Datei zum Bearbeiten', fn: () => { shareOrDownload([file]).catch(() => {}); return KEEP; } }].filter(Boolean); acts.noFocus = true;
+    const zu = dlg(docName(f), pv.el, acts); pv.el.closest('dialog').classList.add('prevdlg'); await zu;
     pv.urls.forEach(u => URL.revokeObjectURL(u));
   };
   const drawFiles = async quiet => {
     if (!auth || !navigator.onLine) { fassBox.hidden = false; fassBtns.hidden = true; fileMsg.textContent = 'Zum Anzeigen der Dateien bitte mit Internet bei OneDrive anmelden.'; return; }
     if (!quiet) fileMsg.textContent = 'Suche Dateien …';
     try { files = await mkFiles(col); } catch (e) { if (!quiet) fileMsg.textContent = e.message; return; }
+    if (!IS_KOLLEGEN && mk.lay) try { if (await layBuild()) files = await mkFiles(col); } catch (e) { layMsg.textContent = 'Das Blatt ließ sich nicht nach der Vorlage bauen: ' + e.message; }
     if (files.length) { abDone = ''; ablageSoon(); }   // neue Fassungen auch in die lesbare Ablage
     const has = files.some(isDocx), wait = !has && mk.sent && !IS_KOLLEGEN;
     makeRow.hidden = has; fassBtns.hidden = !has; fassBox.hidden = !has && !wait;
     fileMsg.textContent = wait ? 'Auftrag übergeben ' + fmtTs(mk.sent) + ' – Korrifix erstellt die Dateien am Laptop. Sie erscheinen hier von selbst.' : '';
+    // Neuer Entwurf vom Laptop: Erwartungshorizont gleich laden, solange dort nichts Eigenes steht.
+    const neu = files.filter(f => mkVer(f.name)).sort((a, b) => mkVer(b.name) - mkVer(a.name))[0];
+    if (!IS_KOLLEGEN && neu && mk.auto !== mkVer(neu.name)) { mk.auto = mkVer(neu.name); mkTake(cls, tab, col, neu, files).then(ok => { if (ok) touch(); }).catch(() => { delete mk.auto; }); }
     const notes = files.filter(f => /\.txt$/i.test(f.name));
     const noteBox = h('div', {});
     if (notes.length) loadFile(notes[0]).then(b => b.text()).then(t => noteBox.replaceChildren(h('details', { open: true }, h('summary', {}, 'Hinweise von Korrifix (' + fmtTs(notes[0].lastModifiedDateTime) + ')'), mkNoteView(t)))).catch(() => {});
@@ -6322,10 +6623,24 @@ async function mkDialog(tab, col) {
         } catch (e) { fileMsg.textContent = e.message; }
       }))));
   };
+  // Testseite mit Layout-Vorlage: Vom Laptop kommt nur die Beschreibung; die Word-Dateien baut das Pultbuch selbst.
+  let baut = false;
+  const layBuild = async () => {
+    if (baut) return false; baut = true;
+    try {
+      const x = (await mkSpecs(col))[0]; if (!x || x.dir !== '_claude' || files.some(f => mkVer(f.name) === x.v)) return false;
+      const spec = await mkSpecLoad(x); if (!spec.layout) return false;
+      if (!mk.lay.a) { mk.lay.a = spec.layout; if (tab.mkLay && tab.mkLay.id === mk.lay.id) tab.mkLay = { ...examCopy(mk.lay), m: nowIso() }; touch(); }
+      if (spec.bilder) mkBilder(mkBilderLesen(spec));
+      await mkPut(col, 'Erwartungshorizont v' + x.v + '.docx', await mkDocx(spec, true), MK_DOCX);
+      await mkPut(col, 'Leistung v' + x.v + '.docx', await mkDocx(spec, false, mk.lay), MK_DOCX);
+      return true;
+    } finally { baut = false; }
+  };
   // Auftrag an Claude
   const order = async (art, extra) => {
     if (!auth || !navigator.onLine) throw new Error('Dafür bitte mit Internet bei OneDrive anmelden.');
-    const names = new Set(mk.mat.map(s => s.name));
+    const names = new Set(mk.mat.map(s => s.name).concat(mk.lay ? layFiles(mk.lay) : []));
     for (let i = 0; i < 5 && !IS_KOLLEGEN; i++) {   // Material zuerst in die OneDrive bringen (Kollegen-Seite: liest die KI direkt vom Gerät)
       const wait = (await scanStore('readonly', s => s.getAllKeys())).filter(n => names.has(n));
       if (!wait.length) break;
@@ -6338,6 +6653,9 @@ async function mkDialog(tab, col) {
       wunsch: mk.wunsch, dauer: mk.dauer, punkte: mk.punkte, stufen: mk.stufen || undefined,
       klassenstufe: mk.stufe || undefined, anspruch: mk.anspruch || 'mittel', schule: S.settings.schule || undefined,
       material: mk.mat.map(s => ({ datei: s.name, drehung: s.r || 0 })),
+      // Laptop: wertet die Vorlage aus und schreibt „layout“ in die Beschreibung; gebaut wird die Word-Datei dann hier (layBuild)
+      vorlage: !mk.lay || IS_KOLLEGEN ? undefined : { id: mk.lay.id, art: mk.lay.art, seiten: (mk.lay.seiten || []).map(s => ({ datei: s.name, drehung: s.r || 0 })), layout: mk.lay.a || undefined,
+        bloecke: mk.lay.art === 'word' && !mk.lay.a ? await layBlocks(await layBlob(mk.lay.datei)) : undefined },
       klausur: /arbeit|klausur/i.test(((tab.categories || []).find(c => c.id === col.catId) || {}).name || '') }, extra || {});
     // Kollegen-Seite: kein Laptop – die KI erledigt den Auftrag sofort im Browser.
     if (IS_KOLLEGEN) { await mkKI(cls, tab, col, mk, job, files); mk.sent = nowIso(); mk.art = art; touch(); return; }
@@ -6375,10 +6693,31 @@ async function mkDialog(tab, col) {
     if (!docs.length) { msg2.textContent = 'Es gibt noch keine Fassung zum Übernehmen.'; return; }
     const sel = h('select', {}, docs.map((f, i) => h('option', { value: i }, docName(f))));
     const acts = [{ label: 'Abbrechen', value: null }, { label: 'Übernehmen', primary: true, value: 'ok' }]; acts.noFocus = true;
-    const ok = await dlg('Leistung übernehmen', h('div', {}, h('p', {}, IS_KOLLEGEN ? 'Welche Fassung ist die endgültige? Korrifix macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen, Zeichnungen als Musterlösung).' : 'Welche Fassung ist die endgültige? Korrifix macht daraus den Erwartungshorizont dieser Leistung (Aufgaben, Punkte, Stufen, Musterlösung). Er kommt über „Korrekturen holen“ ins Notenbuch.'), field('Endgültige Fassung', sel)), acts);
+    const ok = docs.length < 2 ? 'ok' : await dlg('Leistung übernehmen', h('div', {}, h('p', {}, 'Welche Fassung ist die endgültige? Ihr Erwartungshorizont kommt dann von selbst in die Leistung (Aufgaben, Punkte, Stufen, Zeichnungen als Musterlösung).'), field('Endgültige Fassung', sel)), acts);
     if (ok !== 'ok') return;
-    run(bDone, () => order('abschliessen', { datei: docs[+sel.value].name }), IS_KOLLEGEN ? 'Übernommen: Der Erwartungshorizont steht jetzt in der Leistung (Aufgaben und Punkte).' : 'Übergeben. Danach im Fach „Korrekturen holen“ – dort steht der Erwartungshorizont zum Holen bereit.', msg2);
+    const f = docs[+sel.value || 0], sigNow = e => JSON.stringify((e.tasks || []).map(t => [t.name, t.max, t.exp, t.lmax || null]));
+    bDone.disabled = true; msg2.textContent = 'Wird übernommen …';
+    try {
+      // Schon von selbst geladen und unverändert? Dann gleich weiter. Sonst aus der Beschreibung der Fassung, ohne neue Anfrage an Korrifix.
+      const ex = col.exam, eigen = ex && (ex.tasks.length > 1 || ex.tasks.some(t => (t.exp || '').trim())) && ex.mkSig !== sigNow(ex);
+      const pkt = cls.students.some(s => getCell(tab, s.id, col.id + ':p'));
+      const x = mkVer(f.name) ? await mkSpecs(col).then(l => l.find(s => s.v === mkVer(f.name))).catch(() => null) : null;
+      if (x && (eigen || pkt) && !await confirmDlg('Erwartungshorizont ersetzen', pkt ? 'Es gibt schon vergebene Punkte. Die Aufgaben werden ersetzt, die Punkte passen dann evtl. nicht mehr. Weiter?' : 'Im Erwartungshorizont steht schon etwas Eigenes. Durch diese Fassung ersetzen?', 'Ersetzen')) { msg2.textContent = 'Nichts geändert.'; return; }
+      if (x && await mkTake(cls, tab, col, f, files, true)) { mk.done = f.name; touch(); return await fertig(); }
+      if (IS_KOLLEGEN) { msg2.textContent = 'Korrifix liest die geänderte Fassung … (1–3 Minuten, Fenster bitte offen lassen)'; await order('abschliessen', { datei: f.name }); mk.done = f.name; touch(); return await fertig(); }
+      await order('abschliessen', { datei: f.name });
+      msg2.textContent = 'Übergeben: Diese Fassung wurde in Word geändert, Korrifix liest sie am Laptop. Danach im Fach auf „Korrekturen holen“ tippen.';
+    } catch (e) { msg2.textContent = e.message; } finally { bDone.disabled = false; }
   });
+  // Nach dem Übernehmen sichtbar weiter: Fenster zu, sagen was eingeschaltet ist, nächster Schritt als Knopf (Wunsch der Lehrkraft, 13.12.2026).
+  const fertig = async () => {
+    const d = bDone.closest('dialog'); if (d) d.dispatchEvent(new Event('cancel', { cancelable: true }));
+    const ex = col.exam || { tasks: [] }, n = ex.tasks.length, acts = [{ label: 'Fertig', value: null }, { label: 'Erwartungshorizont ansehen', primary: true, button: true, value: 'exam' }]; acts.noFocus = true;
+    const r = await dlg('Leistung übernommen', h('div', { class: 'mknote' }, h('p', {}, '„' + col.name + '“ ist bereit zum Korrigieren:'),
+      h('ul', {}, h('li', {}, 'Erwartungshorizont geladen: ' + n + (n === 1 ? ' Aufgabe, ' : ' Aufgaben, ') + fmtP(examMax(ex)) + ' Punkte'), h('li', {}, '„Leistung korrigieren“ ist eingeschaltet'), h('li', {}, '„Scans ablegen“ ist eingeschaltet')),
+      h('p', { class: 'hint' }, 'Nach dem Schreiben: in der Tabelle beim Schüler die Arbeit scannen, dann korrigieren lassen.')), acts);
+    if (r === 'exam') return editExam(tab, col);
+  };
   // Fassungen erst zeigen, wenn es eine gibt; danach verschwindet „Entwurf erstellen lassen“ (Wunsch der Lehrkraft, 09.12.2026).
   const makeRow = h('div', { class: 'exrow' }, bMake), fassBtns = h('div', { class: 'mkbtns' }, bUp, bDone);
   const fassBox = h('div', { hidden: true }, h('h3', { class: 'sec low' }, 'Fassungen'), fileMsg, fileBox, fassBtns, msg2);
@@ -6393,6 +6732,9 @@ async function mkDialog(tab, col) {
       await docScanner(null, null, null, null, { label: 'Material', onPage: async buf => { const name = 'scan-' + uid() + '.jpg'; await scanStore('readwrite', s => s.put(buf, name)); mk.mat.push({ name, t: nowIso() }); } });
       touch(); scanSync(); drawMat(); } }, 'Scannen'), iconBtn('image', 'Datei oder PDF auswählen', () => pick(false))),
     matBox,
+    h('h3', { class: 'sec low' }, 'Layout-Vorlage (freiwillig)'),
+    h('p', { class: 'hint' }, 'Eine Arbeit, deren Aussehen eingehalten werden soll: Word, PDF oder Scan. Der Inhalt kommt nur aus dem Material.'),
+    layBox, layMsg,
     h('h3', { class: 'sec low' }, 'Angaben'),
     field('Titel in der Kopfzeile', inTitel), field('Thema', inThema),
     h('div', { class: 'exrow' }, field('Klassenstufe', inStufe), field('Anspruch', inAnspr)),
