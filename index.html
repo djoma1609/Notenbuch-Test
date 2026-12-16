@@ -137,16 +137,15 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 dialog.dlg textarea.notein { min-height: 110px; }
 .dictrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 button.rec { background: var(--bad); border-color: var(--bad); color: #fff; }
-/* Diktieren: auf Handy und iPad rund unten am Bildschirm (Wunsch der Lehrkraft, 16.12.2026); über der Tastatur rechts, weil Safari dort mittig seine Adresse zeigt */
+/* Diktieren: auf Handy und iPad rund unten am Bildschirm (Wunsch der Lehrkraft, 16.12.2026) */
 button.iconbtn.mic.rec { background: var(--bad); border-color: var(--bad); color: #fff; }
 @media (pointer: coarse) {
   .micfab { position: fixed; z-index: 45; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); margin-left: -29px; }
   button.iconbtn.mic.micfab { width: 58px; height: 58px; box-shadow: 0 4px 16px rgba(0, 0, 0, .22); }
   button.iconbtn.mic.micfab:not(.rec) { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-  html.kb .micfab { bottom: auto; top: calc(var(--vvt, 0px) + var(--vvh, 100vh) - 70px); left: auto; right: 14px; margin-left: 0; }
   body:has(.micfab) { padding-bottom: 100px; }
   body:has(.undobar) .micfab { bottom: calc(84px + env(safe-area-inset-bottom)); }
-  body.gpad-open .micfab, body.haskibar .micfab { display: none; }
+  html.kb .micfab, body.gpad-open .micfab, body.haskibar .micfab { display: none; }   /* fester Platz: bei offener Tastatur weg statt mitwandern */
 }
 .qpanel { border: 1px solid var(--line); border-radius: 14px; background: var(--head); padding: 8px 10px 10px; margin: 0 0 12px; }
 .qhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
@@ -1844,8 +1843,9 @@ async function studentNotes(st) {
   const ta = h('textarea', { class: 'notein', placeholder: 'Notiz tippen oder diktieren …', 'aria-label': 'Neue Notiz' });
   const list = h('ul', { class: 'notes' });
   const msg = h('span', { class: 'hint' }, SR ? '' : 'Zum Diktieren die Mikrofon-Taste der Tastatur antippen.');
-  let rec = null;
-  const stop = () => { if (rec) { try { rec.stop(); } catch (e) {} } };
+  let rec = null, micB = null;
+  const stop = () => { const r = rec; rec = null; if (micB) micB.setRec(false); if (msg.textContent === 'Ich höre zu …') msg.textContent = ''; if (r) { try { r.stop(); } catch (e) {} } };
+  ta.addEventListener('input', () => { if (rec) stop(); });   // selbst getippt: Diktat beenden, damit nichts überschrieben wird
   const addNote = () => {
     const text = ta.value.trim(); if (!text) return false;
     const n = nowIso();
@@ -1864,14 +1864,14 @@ async function studentNotes(st) {
   draw();
   const row = h('div', { class: 'dictrow' });
   if (SR) {
-    const mic = micBtn(() => {
+    const mic = micB = micBtn(() => {
       if (rec) { stop(); return; }
       const base = ta.value ? ta.value.replace(/\s*$/, ' ') : '';
       try {
-        rec = new SR(); rec.lang = 'de-DE'; rec.continuous = true; rec.interimResults = true;
-        rec.onresult = e => { let s = ''; for (const r of e.results) s += r[0].transcript; ta.value = base + s; };
-        rec.onerror = e => { msg.textContent = e.error === 'not-allowed' ? 'Mikrofon nicht freigegeben. Bitte erlauben oder die Mikrofon-Taste der Tastatur nutzen.' : 'Diktieren ist hier nicht möglich – bitte die Mikrofon-Taste der Tastatur nutzen.'; };
-        rec.onend = () => { rec = null; mic.setRec(false); };
+        const my = rec = new SR(); rec.lang = 'de-DE'; rec.continuous = true; rec.interimResults = true;
+        rec.onresult = e => { if (rec !== my) return; let s = ''; for (const r of e.results) s += r[0].transcript; ta.value = base + s; };
+        rec.onerror = e => { if (rec !== my) return; stop(); msg.textContent = e.error === 'not-allowed' ? 'Mikrofon nicht freigegeben. Bitte erlauben oder die Mikrofon-Taste der Tastatur nutzen.' : 'Diktieren ist hier nicht möglich – bitte die Mikrofon-Taste der Tastatur nutzen.'; };
+        rec.onend = () => { if (rec === my) stop(); };
         rec.start(); mic.setRec(true); msg.textContent = 'Ich höre zu …';
       } catch (e) { rec = null; msg.textContent = 'Diktieren ist hier nicht möglich – bitte die Mikrofon-Taste der Tastatur nutzen.'; }
     });
@@ -2388,22 +2388,31 @@ function quickPanel(cls, tab) {
 
   // Das iPhone beendet das Zuhören nach einer kurzen Pause. Solange nicht „Stopp“ gedrückt ist,
   // hört es danach von selbst weiter (höchstens 8-mal hintereinander ohne neues Wort).
-  let rec = null, want = false, idle = 0;
-  const stop = QE.stop = () => { want = false; if (rec) { try { rec.stop(); } catch (e) {} } };
+  let rec = null, want = false, idle = 0, micB = null;
+  // Rot ist der Knopf nur, solange wirklich zugehört wird
+  const off = () => { want = false; if (micB) micB.setRec(false); if (msg.textContent === 'Ich höre zu …') msg.textContent = ''; };
+  const stop = QE.stop = () => { off(); if (rec) { try { rec.stop(); } catch (e) {} } };
+  // Wer selbst ins Feld tippt, beendet das Diktieren – sonst würde das nächste gehörte Wort die Änderung überschreiben
+  const halt = () => { if (!want && !rec) return; const r = rec; rec = null; off(); if (r) { try { r.stop(); } catch (e) {} } };
+  ta.addEventListener('input', halt);
+  ta.addEventListener('focus', () => { if (matchMedia('(pointer: coarse)').matches) halt(); });
   const tools = h('div', { class: 'dictrow' });
   if (SR) {
-    const mic = micBtn(() => {
-      if (want || rec) { stop(); return; }
-      want = true; idle = 0; listen();
+    const mic = micB = micBtn(() => {
+      if (want) { stop(); return; }
+      rec = null; want = true; idle = 0;
+      if (matchMedia('(pointer: coarse)').matches) ta.blur();   // Tastatur zu, der Knopf bleibt an seinem Platz
+      listen();
     });
     const listen = () => {
       if (!want || !QE) return;
       const base = ta.value.trim() ? ta.value.replace(/[\s,]*$/, ', ') : '';
       let heard = false;
       try {
-        rec = new SR(); rec.lang = 'de-DE'; rec.continuous = true; rec.interimResults = true;
+        const my = rec = new SR(); rec.lang = 'de-DE'; rec.continuous = true; rec.interimResults = true;
         // Das iPhone liefert Teilergebnisse oft mehrfach („Lena 2“, „Lena 2 Emre“ …) – nur das Längste behalten.
         rec.onresult = e => {
+          if (rec !== my) return;
           const parts = [];
           for (const x of e.results) {
             const s = x[0].transcript.trim(), last = parts[parts.length - 1];
@@ -2415,19 +2424,19 @@ function quickPanel(cls, tab) {
           ta.value = base + parts.join(', '); later();
         };
         rec.onerror = e => {
-          if (e.error === 'no-speech' || e.error === 'aborted') return;   // Pause – danach weiter zuhören
-          want = false;
+          if (rec !== my || e.error === 'no-speech' || e.error === 'aborted') return;   // Pause – danach weiter zuhören
+          rec = null; off();
           msg.textContent = e.error === 'not-allowed' ? 'Mikrofon nicht freigegeben. Bitte erlauben oder die Mikrofon-Taste der Tastatur nutzen.' : 'Diktieren ist hier nicht möglich – bitte die Mikrofon-Taste der Tastatur nutzen.';
         };
         rec.onend = () => {
+          if (rec !== my) return;
           rec = null;
           idle = heard ? 0 : idle + 1;
           if (want && QE && idle < 8) { setTimeout(listen, 200); return; }
-          want = false; mic.setRec(false);
-          if (msg.textContent === 'Ich höre zu …') msg.textContent = '';
+          off();
         };
         rec.start(); mic.setRec(true); msg.textContent = 'Ich höre zu …';
-      } catch (e) { rec = null; want = false; mic.setRec(false); msg.textContent = 'Diktieren ist hier nicht möglich – bitte die Mikrofon-Taste der Tastatur nutzen.'; }
+      } catch (e) { rec = null; off(); msg.textContent = 'Diktieren ist hier nicht möglich – bitte die Mikrofon-Taste der Tastatur nutzen.'; }
     };
     mic.classList.add('micfab');
     tools.append(mic);
