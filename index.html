@@ -203,8 +203,8 @@ thead th.name, tfoot td.name { background: var(--head); }
 /* Feste Kopfzeile (per Skript mitgeschoben), Namen über den Noten, spaltenweise wischen */
 thead th { position: relative; z-index: 2; }
 thead th.name { position: relative; z-index: 3; }
-.scroll.nav { touch-action: pan-y; }
-.headrail { position: absolute; top: 0; left: 0; right: 0; z-index: 4; pointer-events: none; }
+.scroll.nav { touch-action: pan-y; isolation: isolate; }
+.headrail { position: absolute; top: 0; left: 0; right: 0; z-index: 2; pointer-events: none; }
 .headdock { position: sticky; overflow: hidden; box-sizing: border-box; border: 1px solid var(--line); border-bottom: none; border-radius: 14px 14px 0 0; background: var(--head); visibility: hidden; touch-action: pan-y; box-shadow: 0 4px 6px -4px rgba(0, 0, 0, .18); }
 .headdock.on { visibility: visible; pointer-events: auto; }
 .headdock table { table-layout: fixed; }
@@ -213,6 +213,13 @@ thead th.name { position: relative; z-index: 3; }
 .cn { display: none; }
 .scroll.xwide td.c1 > .cn { display: block; position: absolute; z-index: 1; top: 4px; left: 8px; width: max-content; max-width: 230px; font-size: 12.5px; line-height: 15px; font-weight: 600; color: #3c3a35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; pointer-events: none; opacity: 0; }
 .scroll.nameup th.name, .scroll.nameup td.name { position: relative; }
+/* Zum Ausprobieren: Namen quer am linken Rand (Adresse mit ?namen=quer) */
+.scroll.quer.xwide tbody td:not(.name), .scroll.quer.xwide tfoot td:not(.name) { padding-top: 7px; }
+.scroll.quer.xwide td.c1 > .cn { top: 0; left: -2px; bottom: 0; width: 34px; max-width: none; display: flex; align-items: center; justify-content: center; background: var(--head); border-right: 1px solid var(--line); box-sizing: border-box; }
+.cn .cq { writing-mode: vertical-rl; transform: rotate(180deg); max-height: 100%; overflow: hidden; text-align: center; font-size: 11.5px; line-height: 14px; font-weight: 400; }
+.cn .cq b, .cn .cq i { display: block; font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cn .cq b { font-weight: 600; }
+.headdock .hq { position: absolute; z-index: 5; left: -2px; top: 0; bottom: 0; width: 34px; box-sizing: border-box; background: var(--head); border-right: 1px solid var(--line); border-bottom: 2px solid var(--line); opacity: 0; pointer-events: none; }
 /* Auf Touch-Geräten schiebt nur das eigene Wischen (rastet spaltenweise ein), nicht das eingebaute Scrollen */
 @media (hover: none) and (pointer: coarse) { .scroll.nav { overflow-x: hidden; } }
 th .colbtn { border: none; background: transparent; padding: 3px 6px; font-weight: 600; display: block; width: 100%; border-radius: 8px; }
@@ -378,13 +385,13 @@ dialog.dlg.handdlg { width: min(900px, calc(100vw - 16px)); max-height: calc(100
 /* Bildschirmtastatur offen (iPhone/iPad): Fenster in den sichtbaren Bereich über der Tastatur rücken */
 html.kb dialog.dlg { inset: var(--vvt, 0px) 0 auto 0; margin: 8px auto 0; max-height: calc(var(--vvh, 100vh) - 16px); overflow: auto; }
 .dlgjump { position: fixed; z-index: 5; display: flex; flex-direction: column; gap: 10px; transform: translateY(-50%); pointer-events: none; }
-.dlgjump button.iconbtn { pointer-events: auto; width: 36px; height: 36px; background: #fff; color: var(--ink); border: 1.5px solid var(--ink);
-  border-radius: 50%; animation: jumpglow 6s infinite; transition: opacity .2s; }
+.dlgjump button.iconbtn { pointer-events: auto; width: 28px; min-width: 0; height: 38px; padding: 0;  background: #fff; color: var(--ink); border: 1.5px solid var(--ink);
+  border-radius: 14px; animation: jumpglow 6s infinite; transition: opacity .2s; }
 .dlgjump button.iconbtn.off { opacity: 0 !important; pointer-events: none; animation: none; }
 .dlgjump button.iconbtn:hover, .dlgjump button.iconbtn:focus-visible { animation: none; opacity: 1; color: var(--good); border-color: var(--good); }
 @keyframes jumpglow { 0%, 80%, 100% { opacity: .3; color: var(--ink); border-color: var(--ink); box-shadow: none; }
   88% { opacity: 1; color: var(--good); border-color: var(--good); box-shadow: 0 0 0 5px rgba(47, 143, 99, .2); } }
-@media (pointer: coarse) { .dlgjump button.iconbtn { width: 42px; height: 42px; } }
+@media (pointer: coarse) { .dlgjump button.iconbtn { width: 28px; height: 44px; } }
 dialog.dlg:focus { outline: none; }   /* Safari zeichnet sonst einen blauen Rand ums ganze Fenster */
 dialog.dlg::backdrop { background: rgba(30, 25, 15, .45); }
 dialog.dlg .dlg-head { display: flex; align-items: center; gap: 10px; margin: -6px -6px 16px; }
@@ -881,7 +888,7 @@ function dlg(title, content, actions) {
   });
 }
 /* Lange Fenster: Pfeile zum schnellen Springen nach oben und unten (Wunsch der Lehrkraft, 08.12.2026).
-   Blass im Hintergrund, leuchten immer wieder kurz grün auf. Neben dem Fenster, wenn dort Platz ist, sonst am rechten Rand. */
+   Blass im Hintergrund, leuchten immer wieder kurz grün auf. Neben dem Fenster, wenn dort Platz ist, sonst schmal auf dem rechten Rand, damit sie keine Knöpfe verdecken (16.12.2026). */
 function dlgJump(d) {
   const go = top => d.scrollTo({ top, behavior: 'smooth' });
   const up = iconBtn('jup', 'Nach oben', () => go(0)), dn = iconBtn('jdown', 'Nach unten', () => go(d.scrollHeight));
@@ -890,8 +897,8 @@ function dlgJump(d) {
   const upd = () => {
     const r = d.getBoundingClientRect(), rest = d.scrollHeight - d.clientHeight - d.scrollTop, long = d.scrollHeight - d.clientHeight > 80;
     box.style.top = Math.round(r.top + r.height / 2) + 'px';
-    const w = box.offsetWidth || 36;
-    box.style.left = Math.round(r.right + w + 18 <= innerWidth ? r.right + 10 : r.right - w - 6) + 'px';
+    const w = box.offsetWidth || 28;
+    box.style.left = Math.round(r.right + w + 18 <= innerWidth ? r.right + 10 : Math.min(r.right - 12, innerWidth - w - 3)) + 'px';
     up.classList.toggle('off', !long || d.scrollTop < 40);
     dn.classList.toggle('off', !long || rest < 40);
   };
@@ -2515,6 +2522,13 @@ async function importStudents(cls) {
    während die Spalten darunter durchgleiten. Ein Wisch mit Finger oder Stift springt genau eine Spalte weiter. */
 const tableX = {};   // Seitwärts-Stellung je Reiter, bleibt beim Neuzeichnen erhalten
 let safeTop = null;
+// Nur Testseite, zum Ausprobieren: ?namen=quer legt die Namen quer an den linken Rand (bis der Reiter im Browser geschlossen wird), ?namen=oben wieder zurück
+const NAMES_QUER = (() => {
+  if (!IS_TEST) return false;
+  const q = new URLSearchParams(location.search).get('namen');
+  try { if (q) sessionStorage.setItem('namen', q); return (q || sessionStorage.getItem('namen')) === 'quer'; } catch (e) { return q === 'quer'; }
+})();
+const QUER_W = NAMES_QUER ? 32 : 0;
 function stickHeads() {
   if (safeTop == null) {
     const p = document.createElement('div');
@@ -2528,7 +2542,7 @@ function stickHeads() {
     const dk = sc._dock; if (!dk) return;
     const d = safeTop - sc.getBoundingClientRect().top, hh = sc._hh || 0;
     // Schon kurz vorher einblenden (liegt dann deckungsgleich auf der echten Kopfzeile), damit beim Andocken nichts springt
-    const on = d > -40 && d < sc.offsetHeight;
+    const on = (NAMES_QUER || d > -40) && d < sc.offsetHeight;
     if (sc._dockOn !== on) { sc._dockOn = on; dk.classList.toggle('on', on); }
     // Schnittkante mitten hinter der Kopfzeile: kleine Verzögerungen beim Scrollen bleiben unsichtbar
     const cut = d > 0 ? Math.round(Math.min(d, sc.offsetHeight - hh) + hh / 2) : 0;
@@ -2541,9 +2555,10 @@ addEventListener('resize', () => {
   document.querySelectorAll('.scroll.nav').forEach(sc => { sc.classList.toggle('xwide', sc.scrollWidth > sc.clientWidth + 2); if (sc._fit) sc._fit(); if (sc._mark) sc._mark(); });
   stickHeads();
 });
+const querName = nm => { const i = nm.indexOf(','); return h('span', { class: 'cq' }, h('b', {}, i < 0 ? nm : nm.slice(0, i)), i < 0 ? null : h('i', {}, nm.slice(i + 1).trim())); };
 function tableNav(sc, key) {
   const t = sc.firstElementChild;
-  sc.classList.add('nav');
+  sc.classList.add('nav'); sc.classList.toggle('quer', NAMES_QUER);
   // Name klein je Zeile einmal, in der ersten Notenspalte verankert (siehe mark)
   for (const tr of [...t.tBodies[0].rows, ...(t.tFoot ? t.tFoot.rows : [])]) {
     const c0 = tr.cells[0];
@@ -2551,12 +2566,13 @@ function tableNav(sc, key) {
     const b = c0.querySelector('.namebtn');
     const nm = ((b ? b.firstChild.textContent : c0.textContent) || '').trim();
     const c1 = tr.cells[1];
-    if (c1) { c1.classList.add('c1'); c1.prepend(h('span', { class: 'cn', 'aria-hidden': 'true' }, nm)); }
+    if (c1) { c1.classList.add('c1'); c1.prepend(h('span', { class: 'cn', 'aria-hidden': 'true' }, NAMES_QUER ? querName(tr.parentNode === t.tFoot ? 'Ø' : nm) : nm)); }
   }
   const cns = [...t.querySelectorAll('td.c1 > .cn')], names = [...t.querySelectorAll('td.name')];
   // Haftende Kopfzeile: Kopie der echten, gleiche Breiten; Antippen geht an die echte weiter
   const ht = h('table', { 'aria-hidden': 'true' }, t.tHead.cloneNode(true));
-  const dock = h('div', { class: 'headdock' }, ht), rail = h('div', { class: 'headrail' }, dock);
+  const hq = NAMES_QUER ? h('span', { class: 'hq' }) : null;
+  const dock = h('div', { class: 'headdock' }, ht, hq), rail = h('div', { class: 'headrail' }, dock);
   const btns = [...t.tHead.querySelectorAll('button')];
   ht.querySelectorAll('button').forEach((b, i) => { b.tabIndex = -1; if (btns[i]) { if (btns[i].classList.contains('hold')) longPress(b, () => btns[i].click(), () => btns[i].dispatchEvent(new MouseEvent('contextmenu', { button: 2, cancelable: true }))); else b.addEventListener('click', () => btns[i].click()); } });
   sc.before(rail); sc._dock = dock;
@@ -2583,11 +2599,12 @@ function tableNav(sc, key) {
     const ls = lefts();
     let p = 0;
     if (xw && up && ls.length > 1) {
-      const b = Math.max(1, Math.min(ls[2] || Infinity, sc.scrollWidth - sc.clientWidth)), a = Math.min(ls[1] * .6, b * .5);
+      const b = Math.max(1, Math.min(ls[2] - QUER_W || Infinity, sc.scrollWidth - sc.clientWidth)), a = Math.min(ls[1] * .6, b * .5);
       p = Math.max(0, Math.min(1, (x - a) / (b - a))); p = p * p * (3 - 2 * p);
     }
     const tx = 'translateX(' + Math.round(x - (ls[1] || 0)) + 'px)', op = p > .99 ? '1' : p.toFixed(3);
     for (const c of cns) { c.style.transform = tx; c.style.opacity = op; }
+    if (hq) hq.style.opacity = op;
     const no = xw && up ? Math.max(0, Math.min(1 - p, 1 - x / ((ls[1] || 1) * .9))).toFixed(3) : '';
     for (const td of names) if (td.firstElementChild) td.firstElementChild.style.opacity = no;
   };
@@ -2596,7 +2613,7 @@ function tableNav(sc, key) {
   // Rastpunkte: ganz links (mit Namensspalte), danach jede Spalte bündig am linken Rand
   const snaps = () => {
     const ls = lefts(), max = sc.scrollWidth - sc.clientWidth, ps = [0];
-    for (const p0 of ls.slice(2)) { const p = Math.min(Math.round(p0), max); if (p > ps[ps.length - 1] + 4) ps.push(p); }
+    for (const p0 of ls.slice(2)) { const p = Math.min(Math.round(p0 - QUER_W), max); if (p > ps[ps.length - 1] + 4) ps.push(p); }
     return ps;
   };
   const nearest = (ps, x) => ps.reduce((bi, p, i) => Math.abs(p - x) < Math.abs(ps[bi] - x) ? i : bi, 0);
