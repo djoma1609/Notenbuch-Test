@@ -216,8 +216,9 @@ thead th.name { position: relative; z-index: 3; }
 /* Zum Ausprobieren: Namen quer am linken Rand (Adresse mit ?namen=quer) */
 .scroll.quer.xwide tbody td:not(.name), .scroll.quer.xwide tfoot td:not(.name) { padding-top: 7px; }
 .scroll.quer.xwide td.c1 > .cn { top: 0; left: -2px; bottom: 0; width: 34px; max-width: none; display: flex; align-items: center; justify-content: center; background: var(--head); border-right: 1px solid var(--line); box-sizing: border-box; }
-.cn .cq { writing-mode: vertical-rl; transform: rotate(180deg); max-height: 100%; overflow: hidden; text-align: center; font-size: 11.5px; line-height: 14px; font-weight: 400; }
-.cn .cq b, .cn .cq i { display: block; font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scroll.quer.xwide tbody td { height: 66px; box-sizing: border-box; }
+.cn .cq { writing-mode: vertical-rl; transform: rotate(180deg); text-align: center; font-size: 11.5px; line-height: 14px; font-weight: 400; }
+.cn .cq b, .cn .cq i { display: block; font-style: normal; white-space: nowrap; }
 .cn .cq b { font-weight: 600; }
 .headdock .hq { position: absolute; z-index: 5; left: -2px; top: 0; bottom: 0; width: 34px; box-sizing: border-box; background: var(--head); border-right: 1px solid var(--line); border-bottom: 2px solid var(--line); opacity: 0; pointer-events: none; }
 /* Auf Touch-Geräten schiebt nur das eigene Wischen (rastet spaltenweise ein), nicht das eingebaute Scrollen */
@@ -2536,7 +2537,7 @@ function stickHeads() {
     document.body.append(p); safeTop = p.offsetHeight; p.remove();
     // iPhone/iPad: oben legt iOS eine unscharfe Glasfläche über die Seite, die Kopfzeile bleibt darunter
     const phone = /iP(hone|od)/.test(navigator.userAgent), pad = /iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    if (phone) safeTop += 48; else if (pad) safeTop += 72;
+    if (phone) safeTop += 12; else if (pad) safeTop += 30;
   }
   document.querySelectorAll('.scroll.nav').forEach(sc => {
     const dk = sc._dock; if (!dk) return;
@@ -2555,7 +2556,27 @@ addEventListener('resize', () => {
   document.querySelectorAll('.scroll.nav').forEach(sc => { sc.classList.toggle('xwide', sc.scrollWidth > sc.clientWidth + 2); if (sc._fit) sc._fit(); if (sc._mark) sc._mark(); });
   stickHeads();
 });
-const querName = nm => { const i = nm.indexOf(','); return h('span', { class: 'cq' }, h('b', {}, i < 0 ? nm : nm.slice(0, i)), i < 0 ? null : h('i', {}, nm.slice(i + 1).trim())); };
+const querName = nm => { const s = h('span', { class: 'cq' }); s._nm = nm; return s; };
+/* Namen im Querstreifen: Nachname fett, Vorname daneben. Passt einer nicht in die Zeilenhöhe, wird die Schrift etwas kleiner;
+   reicht das nicht, wird gekürzt: Doppelnamen zu „Schneider-M.“, andere am Ende mit „…“ (Wunsch der Lehrkraft, 16.12.2026). */
+let querCtx = null;
+function querFit(el, room) {
+  if (el._room === room) return; el._room = room;
+  const i = el._nm.indexOf(','), last = i < 0 ? el._nm : el._nm.slice(0, i).trim(), first = i < 0 ? '' : el._nm.slice(i + 1).trim();
+  const cx = querCtx = querCtx || document.createElement('canvas').getContext('2d'), fam = getComputedStyle(el).fontFamily || 'sans-serif';
+  const line = (tag, s, bold) => {
+    const width = x => { cx.font = (bold ? '600 ' : '400 ') + '100px ' + fam; return cx.measureText(x).width / 100 * 1.03; };   // je 1px Schriftgröße
+    const px = x => Math.min(11.5, room / width(x));
+    if (px(s) < 10) s = s.replace(/(^|\s)([a-zäöü])[a-zäöü]+(?=\s)/g, '$1$2.');   // „von der Heide“ → „v. d. Heide“
+    if (px(s) < 10) {
+      const m = /^(.*?[^\s.-]{3,})([\s-]+)(\S).*$/.exec(s);   // erster Teil ganz, zweiter nur als Buchstabe
+      if (m) s = m[1] + (m[2].includes('-') ? '-' : ' ') + m[3] + '.';
+      if (px(s) < 8.8) { while (s.length > 2 && px(s + '…') < 9.5) s = s.slice(0, -1); s = s.replace(/[\s.-]+$/, '') + '…'; }
+    }
+    return h(tag, { style: 'font-size:' + px(s).toFixed(1) + 'px' }, s);
+  };
+  el.replaceChildren(line('b', last, true), ...(first ? [line('i', first, false)] : []));
+}
 function tableNav(sc, key) {
   const t = sc.firstElementChild;
   sc.classList.add('nav'); sc.classList.toggle('quer', NAMES_QUER);
@@ -2581,6 +2602,7 @@ function tableNav(sc, key) {
     sc.classList.toggle('xwide', sc.scrollWidth > sc.clientWidth + 2);
     const src = [...t.tHead.rows[0].cells], dst = [...ht.tHead.rows[0].cells];
     src.forEach((th, i) => { const w = th.getBoundingClientRect().width + 'px'; Object.assign(dst[i].style, { width: w, minWidth: w, maxWidth: w }); });
+    if (NAMES_QUER) for (const c of cns) querFit(c.firstElementChild, c.parentNode.offsetHeight - 8);
     sc._hh = t.tHead.offsetHeight;
     ht.style.width = t.getBoundingClientRect().width + 'px'; ht.tHead.rows[0].style.height = sc._hh + 'px';
     const foot = t.tFoot ? t.tFoot.offsetHeight : 0;
