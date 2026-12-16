@@ -613,6 +613,62 @@ canvas.handpad { border: 1px solid var(--line); border-radius: 8px; background: 
 .exerr s { color: var(--bad); }
 .exerr.prop { background: var(--soft); border-radius: 8px; padding: 4px 6px; }
 canvas.handprev { width: 100%; max-width: 640px; height: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+/* ---------- Edles Aussehen „Feines Papier“: sobald Korrifix freigeschaltet ist (Wunsch der Lehrkraft, 16.12.2026) ----------
+   html.edel setzt applyEdel(). Linien statt Kästchen, Buchschrift für Klassen, Namen und Noten, Himmel nur noch zart. */
+html.edel { --gold: #b08d4a; --serif: ui-serif, "New York", Georgia, serif; }
+.kf { display: block; width: max-content; line-height: 1.1; white-space: nowrap; font: 400 21px "NBG2", cursive; letter-spacing: 0; margin-top: 3px; padding: 0 4px 8px 0; color: var(--accent);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 9' preserveAspectRatio='none'%3E%3Cpath d='M2 5.5 C30 2.5 70 2 118 3.5 C85 4 50 5 26 7.5' fill='none' stroke='%23b8382c' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") left bottom / 100% 9px no-repeat; }
+.edel header.top h1 { line-height: 1.05; font-size: 30px; letter-spacing: .6px; }
+.edel .testbadge { background: transparent; color: #b3483d; border: 1px solid #b3483d; padding: 1px 7px; font-size: 9.5px; font-weight: 600; }
+.edel #season .wash { animation: none; opacity: .3; filter: saturate(.7); }
+.edel #season .dusk { display: none; }
+.edel #season svg { opacity: .5; }
+/* Klassen, Reiter, Halbjahre: Schrift mit feiner Linie; die Tippfläche bleibt größer als die Schrift */
+.edel .tabs { gap: 6px; padding-left: 14px; }
+.edel .tabs button:not(.done), .edel #classTabs button:not(.done), .edel .tabs.sub button:not(.done), .edel .seg button { border: none; border-radius: 0; box-shadow: none; background: none; }
+.edel #classTabs button:not(.done) { font: 400 21px/1.35 var(--serif); color: var(--muted); padding: 7px 9px 8px; opacity: 1; }
+.edel #classTabs button:not(.add):not(.done)::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: .14em; background: #dc8f9a; }
+.edel #classTabs button:not(.add):not(.done):nth-child(5n+2)::before { background: #d9b04a; }
+.edel #classTabs button:not(.add):not(.done):nth-child(5n+3)::before { background: #9d8fd0; }
+.edel #classTabs button:not(.add):not(.done):nth-child(5n+4)::before { background: #6fae9d; }
+.edel #classTabs button:not(.add):not(.done):nth-child(5n+5)::before { background: #e0a077; }
+.edel .tabs.sub button:not(.done) { font-size: 14.5px; letter-spacing: .3px; padding: 9px 9px 10px; }
+.edel #classTabs button.active:not(.done) { color: var(--accent); font-weight: 600; background: linear-gradient(var(--gold), var(--gold)) center bottom / calc(100% - 18px) 1.5px no-repeat; }
+.edel .tabs.sub button.active:not(.done) { color: var(--ink); background: linear-gradient(var(--accent), var(--accent)) center bottom / calc(100% - 18px) 1.5px no-repeat; }
+.edel .seg { background: none; border: none; padding: 0; gap: 0; margin-left: -8px; }
+.edel .seg button { padding: 8px; font-weight: 500; color: var(--muted); }
+.edel .seg button.active { color: var(--ink); font-weight: 600; background: linear-gradient(var(--gold), var(--gold)) center bottom 2px / calc(100% - 16px) 1.5px no-repeat; }
+.edel .bar { gap: 4px; }
+.edel .bar > .iconbtn:not(.on) { border-color: transparent; background: transparent; }
+.edel .nametools { margin-right: 0; }
+/* Tabelle */
+.edel .panel { border-radius: 12px; box-shadow: none; }
+.edel .scroll { border-radius: 6px; }
+.edel .headdock { border-radius: 6px 6px 0 0; background: var(--panel); }
+.edel thead th, .edel thead th.name, .edel thead th.final { background: var(--panel); border-bottom: 1px solid #cdbd98; }
+.edel .headdock .hq { background: var(--panel); border-bottom: 1px solid #cdbd98; }
+.edel .scroll.quer.xwide td.c1 > .cn { background: var(--panel); }
+.edel th.name, .edel td.name { border-right-color: transparent; }
+.edel td.name { font-family: var(--serif); font-size: 16.5px; }
+.edel td.name .namebtn { font-weight: 400; }
+.edel td.cell input.grade { font: 500 22px/1.2 var(--serif); padding: 4px 2px; }
+.edel td.cell input.grade:not(.prop):not(.bad) { background: transparent; border-color: transparent; }
+.edel td.cell input.grade[data-g=""]:not(.prop):not(.bad):not(:focus) { background: linear-gradient(#d3c19a, #d3c19a) center bottom 4px / 28px 1.5px no-repeat; }
+.edel td.cell input.grade[data-g="1"], .edel td.cell input.grade[data-g="2"] { color: #1f6a43; }
+.edel td.cell input.grade[data-g="3"], .edel td.cell input.grade[data-g="4"] { color: #80590f; }
+.edel td.cell input.grade[data-g="5"], .edel td.cell input.grade[data-g="6"] { color: #a5302a; }
+.edel td.note { font-family: var(--serif); font-size: 21px; font-weight: 600; background: none; }
+.edel tbody tr:hover > td.note { background: none; }
+.edel td.calc, .edel td.note, .edel td.cell input.grade, .edel #classTabs button:not(.done) { font-variant-numeric: lining-nums tabular-nums; }
+.edel td.cell input.grade.bad.bad { border-color: var(--bad); color: var(--bad); background: var(--panel); }
+.edel tbody tr.hl > td.note { background: var(--p2); }
+/* Laschen und Fenster im selben Ton */
+.edel #fbTab { box-shadow: none; border: 1px solid #d9cba9; border-right: none; }
+.edel #drawerTab { box-shadow: none; }
+.edel dialog.dlg { border-radius: 14px; }
+.edel dialog.dlg .dlg-head h2 { font-family: var(--serif); font-size: 19px; font-weight: 600; }
+.edel dialog.dlg h3.sec { color: #7a6233; font-weight: 600; letter-spacing: 1px; }
+.edel button.primary { box-shadow: none; }
 </style>
 </head>
 <body>
@@ -1180,6 +1236,7 @@ function soloBanner(cls) {
 }
 
 function render() {
+  applyEdel();
   if (!curClass()) S.ui.classId = S.classes[0] ? S.classes[0].id : null;
   const cls = curClass();
   const ct = document.getElementById('classTabs');
@@ -1222,6 +1279,14 @@ function render() {
   if (!tab) renderStudents(panel, cls);
   else if (tab.type === 'grades') renderGrades(panel, cls, tab);
   else renderList(panel, cls, tab);
+  // Edles Aussehen: das „+“ schwebt nicht über der Tabelle, sondern steht ruhig bei den anderen Symbolen
+  const corner = EDEL && panel.querySelector('.tablewrap > .iconbtn.corner');
+  if (corner) {
+    corner.classList.remove('corner');
+    let bar = panel.querySelector(':scope > .bar');
+    if (!bar) { bar = h('div', { class: 'bar' }, h('span', { class: 'grow' })); panel.prepend(bar); }
+    bar.insertBefore(corner, bar.querySelector(':scope > .iconbtn'));
+  }
   main.replaceChildren(sub, panel);
 }
 
@@ -1495,7 +1560,7 @@ function renderDrawer() {
     ...act('Einrichtung', () => { toggleDrawer(false); setTimeout(intro, 250); }),
     ...act('Rundgang', () => { toggleDrawer(false); setTimeout(tour, 250); }),
     ...act('Meine Schule', schuleDialog),
-    ...(IS_KOLLEGEN ? act('Korrifix-Zugangscode', kiCodeDialog) : []),
+    ...act(IS_KOLLEGEN ? 'Korrifix-Zugangscode' : 'Korrifix freischalten', kiCodeDialog),
     ...act('Korrifix-Verbrauch', kiUseDialog),
     ...act('Name in der Begrüßung', editName),
     // Schriftprobe für Punkte, Haken und Berichtigungen: in einer eigenen, großen Ansicht statt in der schmalen Leiste
@@ -1634,7 +1699,7 @@ async function intro() {
     IS_KOLLEGEN ? () => {
       const kc = h('input', { type: 'text', value: kiConf().key || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
       return { t: 'Korrifix freischalten', el: [h('p', {}, 'Mit Korrifix können Leistungen vorbereitet und korrigiert sowie Noten aus freien Sätzen eingetragen werden. Sie macht nur Vorschläge, du entscheidest. Der Code ist in deiner Einladung enthalten.'), field('Korrifix-Zugangscode', kc)],
-        save: () => { const v = kc.value.trim(); if (v !== (kiConf().key || '')) { try { localStorage.setItem(KI_KEY, JSON.stringify(Object.assign({}, kiConf(), { on: !!v, key: v }))); } catch (e) {} } } };
+        save: () => { const v = kc.value.trim(); if (v !== (kiConf().key || '')) { try { localStorage.setItem(KI_KEY, JSON.stringify(Object.assign({}, kiConf(), { on: !!v, key: v }))); } catch (e) {} if (applyEdel()) render(); } } };
     } : null,
     () => {   // Eigene Schrift ist freiwillig; fehlende Zeichen setzt handText in einer Ersatzschrift.
       const cv = h('canvas', { class: 'introhand', width: 640, height: 130, role: 'img', 'aria-label': 'Beispiel: 17 von 20 Punkten, Note 2+' }), own = h('p', { class: 'hint' });
@@ -1723,12 +1788,12 @@ async function tour() {
     show();
   });
 }
-/* Korrifix-Zugangscode der Kollegen-Seite: liegt wie der Schlüssel nur auf diesem Gerät (kiConf). */
+/* Korrifix freischalten: Zugangscode (Kollegen-Seite) oder eigener Schlüssel, liegt nur auf diesem Gerät (kiConf). */
 async function kiCodeDialog() {
   const conf = kiConf();
-  const inp = h('input', { type: 'text', value: conf.key || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-  const r = await dlg('Korrifix-Zugangscode', h('div', {}, field('Code aus der Einladung', inp),
-    h('p', { class: 'hint' }, 'Der Code bleibt nur auf diesem Gerät.')), [
+  const inp = h('input', { type: IS_KOLLEGEN ? 'text' : 'password', value: conf.key || '', placeholder: IS_KOLLEGEN ? '' : 'sk-ant-…', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const r = await dlg(IS_KOLLEGEN ? 'Korrifix-Zugangscode' : 'Korrifix freischalten', h('div', {}, field(IS_KOLLEGEN ? 'Code aus der Einladung' : 'Eigener Schlüssel (beginnt mit sk-ant-)', inp),
+    h('p', { class: 'hint' }, (IS_KOLLEGEN ? 'Der Code' : 'Der Schlüssel') + ' bleibt nur auf diesem Gerät. Leer lassen schaltet Korrifix wieder aus.')), [
     { label: 'Abbrechen', value: null },
     { label: 'Übernehmen', primary: true, fn: () => ({ key: inp.value.trim() }) }
   ]);
@@ -1801,6 +1866,24 @@ async function studentNotes(st) {
    und statt Namen gehen nur Kürzel (S1, S2 …) hinaus. */
 const KI_KEY = 'notenbuch.ki' + ENV;
 const kiConf = () => readJson(KI_KEY) || {};
+/* Edles Aussehen mit „mit Korrifix“ unter dem Namen, sobald auf diesem Gerät ein Korrifix-Code hinterlegt ist.
+   Testseite: ?edel=1 zeigt es auch ohne Code (bis der Reiter geschlossen wird), ?edel=0 wieder aus. */
+const EDEL_VIEW = (() => {
+  if (!IS_TEST) return '';
+  const q = new URLSearchParams(location.search).get('edel');
+  try { if (q) sessionStorage.setItem('edel', q); return q || sessionStorage.getItem('edel') || ''; } catch (e) { return q || ''; }
+})();
+let EDEL = false;
+function applyEdel() {   // gibt zurück, ob sich etwas geändert hat
+  const on = EDEL_VIEW === '1' || (EDEL_VIEW !== '0' && !!(kiConf().key || '').trim());
+  if (on === EDEL) return false;
+  EDEL = on;
+  document.documentElement.classList.toggle('edel', on);
+  const h1 = document.querySelector('header.top h1'), old = h1.querySelector('.kf');
+  if (old) old.remove();
+  if (on) h1.append(h('span', { class: 'kf' }, 'mit Korrifix'));
+  return true;
+}
 const fold = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
   .replace(/ß/g, 'ss').replace(/ae/g, 'a').replace(/oe/g, 'o').replace(/ue/g, 'u');
 // Namensteile plus gemerkte Wörter (Hörfehler, die die Lehrkraft einmal zugeordnet hat)
@@ -2332,6 +2415,7 @@ function quickPanel(cls, tab) {
   const kiShow = () => {
     try { localStorage.setItem(KI_KEY, JSON.stringify({ on: kiOn.checked, key: kiKey.value.trim() })); } catch (e) {}
     kiBtn.hidden = !(kiOn.checked && kiKey.value.trim());
+    if (applyEdel()) render();
   };
   kiOn.addEventListener('change', kiShow); kiKey.addEventListener('change', kiShow);
   kiShow();
@@ -2582,6 +2666,8 @@ function querFit(el, room) {
   };
   el.replaceChildren(line('b', last, true), ...(first ? [line('i', first, false)] : []));
 }
+/* Text einer Fußzelle setzen; der kleine Zeilenname (.cn) darin bleibt erhalten */
+function footText(td, s) { const cn = td.querySelector(':scope > .cn'); td.replaceChildren(...(cn ? [cn] : []), s); }
 function tableNav(sc, key) {
   const t = sc.firstElementChild;
   sc.classList.add('nav'); sc.classList.toggle('quer', NAMES_QUER);
@@ -2722,8 +2808,8 @@ function renderGrades(panel, cls, tab) {
   const footCells = {};
   const defFoot = defs.map(() => h('td', {}));
   const refreshFoot = () => {
-    for (const col of cols) footCells[col.id].textContent = fmtOpt(colAvg(tab, col, cls.students)) +
-      (col.sign ? ' · ✓ ' + cls.students.filter(s => getCell(tab, s.id, col.id + ':s')).length + '/' + cls.students.length : '');
+    for (const col of cols) footText(footCells[col.id], fmtOpt(colAvg(tab, col, cls.students)) +
+      (col.sign ? ' · ✓ ' + cls.students.filter(s => getCell(tab, s.id, col.id + ':s')).length + '/' + cls.students.length : ''));
     defs.forEach((d, i) => { defFoot[i].textContent = fmtOpt(meanOf(cls.students.map(s => d.get(s.id)))); });
   };
   const thead = h('thead', {}, h('tr', {},
@@ -2944,7 +3030,7 @@ function renderList(panel, cls, tab) {
   const refreshFoot = () => {
     for (const col of tab.columns) {
       const n = cls.students.filter(s => getCell(tab, s.id, col.id)).length;
-      foot[col.id].textContent = col.type === 'check' ? n + ' / ' + cls.students.length : '';
+      footText(foot[col.id], col.type === 'check' ? n + ' / ' + cls.students.length : '');
     }
   };
   const thead = h('thead', {}, h('tr', {}, nameHead(),
@@ -4064,7 +4150,7 @@ async function editExam(tab, col, draft) {
         // und legt daraus die Aufgaben mit Punkten und Erwartungen an – wie „Aufgaben daraus übernehmen“.
         for (const f of words) {
           const key = (kiConf().key || '').trim();
-          if (!key) throw new Error(IS_KOLLEGEN ? 'Für Word-Dateien in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Für Word-Dateien den Zugangsschlüssel in der Schnelleingabe unter „Korrifix-Hilfe“ eintragen.');
+          if (!key) throw new Error(IS_KOLLEGEN ? 'Für Word-Dateien in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Für Word-Dateien in den Einstellungen (Lasche rechts) „Korrifix freischalten“ antippen.');
           const filled = ex.tasks.some(t => (t.exp || '').trim()) || ex.tasks.length > 1;
           if (filled && !await confirmDlg('Aufgaben übernehmen', 'Korrifix liest „' + f.name + '“ und ersetzt die Aufgaben. Schon vergebene Punkte passen dann nicht mehr zu den Aufgaben. Weiter?', 'Ersetzen')) continue;
           solMsg.textContent = 'Korrifix liest „' + f.name + '“ … (dauert etwa eine Minute)';
@@ -4097,7 +4183,7 @@ async function editExam(tab, col, draft) {
   };
   readBtn.addEventListener('click', async () => {
     const key = (kiConf().key || '').trim();
-    if (!key) { solMsg.textContent = IS_KOLLEGEN ? 'Dafür in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Dafür den Zugangsschlüssel in der Schnelleingabe unter „Korrifix-Hilfe“ eintragen.'; return; }
+    if (!key) { solMsg.textContent = IS_KOLLEGEN ? 'Dafür in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Dafür in den Einstellungen (Lasche rechts) „Korrifix freischalten“ antippen.'; return; }
     const filled = ex.tasks.some(t => (t.exp || '').trim()) || ex.tasks.length > 1;
     if (filled && !await confirmDlg('Aufgaben übernehmen', 'Korrifix liest die Musterlösung und ersetzt die Aufgaben. Schon vergebene Punkte passen dann nicht mehr zu den Aufgaben. Weiter?', 'Ersetzen')) return;
     readBtn.disabled = true; solMsg.textContent = 'Korrifix liest die Musterlösung …';
@@ -7716,7 +7802,8 @@ const ADVENT = [
 const adventText = () => TODAY.getMonth() === 11 && TODAY.getDate() <= 24 ? ADVENT[TODAY.getDate() - 1] : '';
 /* Kennzeichen auf der Testseite, damit sie nicht mit der produktiven verwechselt wird. */
 if (IS_TEST) {
-  document.querySelector('header.top h1').append(h('span', { class: 'testbadge' }, 'Test'));
+  const h1 = document.querySelector('header.top h1');
+  h1.insertBefore(h('span', { class: 'testbadge' }, 'Test'), h1.querySelector('.kf'));
   document.title = 'TEST – ' + document.title;
 }
 /* Weihnachtsmütze auf dem „P“ von Pultbuch: vom 1. bis 26. Dezember. */
