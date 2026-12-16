@@ -385,12 +385,12 @@ dialog.dlg.handdlg { width: min(900px, calc(100vw - 16px)); max-height: calc(100
 }
 /* Bildschirmtastatur offen (iPhone/iPad): Fenster in den sichtbaren Bereich über der Tastatur rücken */
 html.kb dialog.dlg { inset: var(--vvt, 0px) 0 auto 0; margin: 8px auto 0; max-height: calc(var(--vvh, 100vh) - 16px); overflow: auto; }
-.dlgjump { position: fixed; z-index: 5; display: flex; flex-direction: column; gap: 10px; transform: translateY(-50%); pointer-events: none; }
+.dlgjump { position: fixed; inset: auto; margin: 0; padding: 0; border: 0; background: none; overflow: visible; width: auto; height: auto; color: inherit; z-index: 5; display: flex; flex-direction: column; gap: 10px; transform: translateY(-50%); pointer-events: none; }
 .dlgjump button.iconbtn { pointer-events: auto; width: 28px; min-width: 0; height: 38px; padding: 0;  background: #fff; color: var(--ink); border: 1.5px solid var(--ink);
   border-radius: 14px; animation: jumpglow 6s infinite; transition: opacity .2s; }
 .dlgjump button.iconbtn.off { opacity: 0 !important; pointer-events: none; animation: none; }
 .dlgjump button.iconbtn:hover, .dlgjump button.iconbtn:focus-visible { animation: none; opacity: 1; color: var(--good); border-color: var(--good); }
-@keyframes jumpglow { 0%, 80%, 100% { opacity: .3; color: var(--ink); border-color: var(--ink); box-shadow: none; }
+@keyframes jumpglow { 0%, 80%, 100% { opacity: .6; color: var(--ink); border-color: var(--ink); box-shadow: none; }
   88% { opacity: 1; color: var(--good); border-color: var(--good); box-shadow: 0 0 0 5px rgba(47, 143, 99, .2); } }
 @media (pointer: coarse) { .dlgjump button.iconbtn { width: 28px; height: 44px; } }
 dialog.dlg:focus { outline: none; }   /* Safari zeichnet sonst einen blauen Rand ums ganze Fenster */
@@ -884,22 +884,26 @@ function dlg(title, content, actions) {
     document.body.append(d);
     d.showModal();
     dlgJump(d);
-    const f = !actions.noFocus && d.querySelector('input[type=text], input[type=password], textarea');
-    if (f) { f.focus(); f.select(); } else d.focus();
+    // Beim Öffnen ist nie ein Feld angeklickt, also auch keine Tastatur (Wunsch der Lehrkraft, 16.12.2026)
+    d.tabIndex = -1; d.focus({ preventScroll: true }); d.scrollTop = 0;
   });
 }
 /* Lange Fenster: Pfeile zum schnellen Springen nach oben und unten (Wunsch der Lehrkraft, 08.12.2026).
    Blass im Hintergrund, leuchten immer wieder kurz grün auf. Neben dem Fenster, wenn dort Platz ist, sonst schmal auf dem rechten Rand, damit sie keine Knöpfe verdecken (16.12.2026). */
 function dlgJump(d) {
-  const go = top => d.scrollTo({ top, behavior: 'smooth' });
+  // Sanft springen; bewegt sich danach nichts (manche Browser), direkt hinspringen
+  const go = top => { const s0 = d.scrollTop; d.scrollTo({ top, behavior: 'smooth' }); setTimeout(() => { if (d.isConnected && d.scrollTop === s0) d.scrollTop = top; }, 350); };
   const up = iconBtn('jup', 'Nach oben', () => go(0)), dn = iconBtn('jdown', 'Nach unten', () => go(d.scrollHeight));
   const box = h('div', { class: 'dlgjump' }, up, dn);
   d.append(box);
+  // Eigene oberste Ebene: Das iPhone schneidet sonst alles ab, was über den Fensterrand ragt
+  let free = false;
+  if (box.showPopover) try { box.popover = 'manual'; box.showPopover(); free = true; } catch (e) { box.removeAttribute('popover'); }
   const upd = () => {
     const r = d.getBoundingClientRect(), rest = d.scrollHeight - d.clientHeight - d.scrollTop, long = d.scrollHeight - d.clientHeight > 80;
     box.style.top = Math.round(r.top + r.height / 2) + 'px';
     const w = box.offsetWidth || 28;
-    box.style.left = Math.round(r.right + w + 18 <= innerWidth ? r.right + 10 : Math.min(r.right - 12, innerWidth - w - 3)) + 'px';
+    box.style.left = Math.round(r.right + w + 18 <= innerWidth ? r.right + 10 : free ? Math.min(r.right - 12, innerWidth - w - 3) : r.right - w) + 'px';
     up.classList.toggle('off', !long || d.scrollTop < 40);
     dn.classList.toggle('off', !long || rest < 40);
   };
@@ -1464,7 +1468,6 @@ function renderDrawer() {
       if (!body.hidden) { if (body.cancel) body.cancel(); else body.onclose(); return; }
       body.hidden = false; btn.setAttribute('aria-expanded', 'true');
       dlgHost = body; fn(); dlgHost = null;
-      const f = body.querySelector('input[type=text]'); if (f) { f.focus(); f.select(); }
     });
     return [btn, body];
   };
@@ -2838,7 +2841,6 @@ async function editColumn(tab, col, view) {
     { label: 'Abbrechen', value: null },
     { label: isNew ? 'Anlegen' : 'Speichern', primary: true, fn: () => (name.value.trim() && +factor.value > 0) ? 'ok' : (goMk = false, KEEP) }
   ];
-  actions.noFocus = true;   // keine Tastatur beim Öffnen, erst Überblick (Wunsch der Lehrkraft, 09.12.2026)
   if (!isNew && col.exam) actions.push({ label: 'Erwartungshorizont bearbeiten', value: 'exam' });
   // „Leistung erstellen“ direkt unter „Leistung korrigieren“, auch schon beim Anlegen: speichert und öffnet dann das Fenster.
   let goMk = false;
@@ -2872,7 +2874,6 @@ async function editColumn(tab, col, view) {
 /* Lange auf eine Leistung drücken: Fenster zum Entfernen, wie bei Klasse und Fach (Wunsch der Lehrkraft, 09.12.2026). */
 async function holdColumn(tab, col, view) {
   const acts = [{ label: 'Abbrechen', value: null }, { label: 'Bearbeiten', value: 'edit' }, { label: 'Leistung löschen', cls: 'danger', value: 'del' }];
-  acts.noFocus = true;
   const r = await dlg('Leistung „' + col.name + '“', h('p', { class: 'hint' }, 'Bearbeiten oder mit allen eingetragenen Noten löschen.'), acts);
   if (r === 'edit') return editColumn(tab, col, view);
   if (r !== 'del') return;
@@ -6601,7 +6602,7 @@ async function mkDialog(tab, col) {
           scanDraw(cv, img, s.r || 0); el.append(cv);
         }
       }
-      layMsg.textContent = ''; const acts = [{ label: 'Schließen', value: null }]; acts.noFocus = true;
+      layMsg.textContent = ''; const acts = [{ label: 'Schließen', value: null }];
       const zu = dlg(l.name, el, acts); el.closest('dialog').classList.add('prevdlg'); await zu;
     } catch (e) { layMsg.textContent = 'Die Vorschau ging nicht: ' + e.message; }
   };
@@ -6658,7 +6659,7 @@ async function mkDialog(tab, col) {
     try { [blob, pdf] = await Promise.all([loadFile(f), mkPdf(f, files)]); pv = await mkPageView(blob, pdf); fileMsg.textContent = ''; } catch (e) { fileMsg.textContent = 'Die Vorschau ging nicht: ' + e.message; return; }
     const file = new File([blob], f.name, { type: MK_DOCX });
     const acts = [{ label: 'Schließen', value: null }, pdf ? { label: 'PDF sichern', fn: () => { shareOrDownload([new File([pdf], docName(f) + '.pdf', { type: 'application/pdf' })]).catch(() => {}); return KEEP; } } : null,
-      { label: 'Word-Datei zum Bearbeiten', fn: () => { shareOrDownload([file]).catch(() => {}); return KEEP; } }].filter(Boolean); acts.noFocus = true;
+      { label: 'Word-Datei zum Bearbeiten', fn: () => { shareOrDownload([file]).catch(() => {}); return KEEP; } }].filter(Boolean);
     const zu = dlg(docName(f), pv.el, acts); pv.el.closest('dialog').classList.add('prevdlg'); await zu;
     pv.urls.forEach(u => URL.revokeObjectURL(u));
   };
@@ -6755,7 +6756,7 @@ async function mkDialog(tab, col) {
     const docs = files.filter(f => isDocx(f) && !isEH(f));
     if (!docs.length) { msg2.textContent = 'Es gibt noch keine Fassung zum Übernehmen.'; return; }
     const sel = h('select', {}, docs.map((f, i) => h('option', { value: i }, docName(f))));
-    const acts = [{ label: 'Abbrechen', value: null }, { label: 'Übernehmen', primary: true, value: 'ok' }]; acts.noFocus = true;
+    const acts = [{ label: 'Abbrechen', value: null }, { label: 'Übernehmen', primary: true, value: 'ok' }];
     const ok = docs.length < 2 ? 'ok' : await dlg('Leistung übernehmen', h('div', {}, h('p', {}, 'Welche Fassung ist die endgültige? Ihr Erwartungshorizont kommt dann von selbst in die Leistung (Aufgaben, Punkte, Stufen, Zeichnungen als Musterlösung).'), field('Endgültige Fassung', sel)), acts);
     if (ok !== 'ok') return;
     const f = docs[+sel.value || 0], sigNow = e => JSON.stringify((e.tasks || []).map(t => [t.name, t.max, t.exp, t.lmax || null]));
@@ -6775,7 +6776,7 @@ async function mkDialog(tab, col) {
   // Nach dem Übernehmen sichtbar weiter: Fenster zu, sagen was eingeschaltet ist, nächster Schritt als Knopf (Wunsch der Lehrkraft, 13.12.2026).
   const fertig = async () => {
     const d = bDone.closest('dialog'); if (d) d.dispatchEvent(new Event('cancel', { cancelable: true }));
-    const ex = col.exam || { tasks: [] }, n = ex.tasks.length, acts = [{ label: 'Fertig', value: null }, { label: 'Erwartungshorizont ansehen', primary: true, button: true, value: 'exam' }]; acts.noFocus = true;
+    const ex = col.exam || { tasks: [] }, n = ex.tasks.length, acts = [{ label: 'Fertig', value: null }, { label: 'Erwartungshorizont ansehen', primary: true, button: true, value: 'exam' }];
     const r = await dlg('Leistung übernommen', h('div', { class: 'mknote' }, h('p', {}, '„' + col.name + '“ ist bereit zum Korrigieren:'),
       h('ul', {}, h('li', {}, 'Erwartungshorizont geladen: ' + n + (n === 1 ? ' Aufgabe, ' : ' Aufgaben, ') + fmtP(examMax(ex)) + ' Punkte'), h('li', {}, '„Leistung korrigieren“ ist eingeschaltet'), h('li', {}, '„Scans ablegen“ ist eingeschaltet')),
       h('p', { class: 'hint' }, 'Nach dem Schreiben: in der Tabelle beim Schüler die Arbeit scannen, dann korrigieren lassen.')), acts);
@@ -6787,7 +6788,7 @@ async function mkDialog(tab, col) {
   drawFiles();
   // Testseite: Die Dateien kommen später vom Laptop – solange das Fenster offen ist, jede Minute nachsehen.
   const poll = IS_KOLLEGEN ? 0 : setInterval(() => { if (mk.sent) drawFiles(true); }, 60000);
-  const mkActs = [{ label: 'Schließen', value: null }]; mkActs.noFocus = true;
+  const mkActs = [{ label: 'Schließen', value: null }];
   await dlg('Leistung erstellen – ' + col.name, h('div', { class: 'mkdlg' },
     h('h3', { class: 'sec' }, 'Material'),
     h('p', { class: 'hint' }, 'Die bearbeiteten Arbeitsblätter oder Buchseiten scannen, fotografieren oder als PDF ablegen.'),
