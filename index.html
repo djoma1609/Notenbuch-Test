@@ -2313,7 +2313,7 @@ function quickPanel(cls, tab) {
       if (r.kind === 'grade') what = h('input', { type: 'text', class: 'grade', value: r.g, maxlength: 2, autocomplete: 'off', 'aria-label': 'Note' });
       else if (r.kind === 'sign') what = h('span', { class: 'qkind' }, '✓ Unterschrift');
       else {
-        what = h('button', { type: 'button', class: 'small' }, r.all ? 'Stapel scannen' : 'Scannen');
+        what = r.all ? h('button', { type: 'button', class: 'small' }, 'Stapel scannen') : iconBtn('camera', 'Scannen');
         what.addEventListener('click', async () => {
           if (!col || !col.scan) return;
           const list = shownStudents(c);
@@ -3865,11 +3865,13 @@ async function scanUrl(name) {
   if (!url) throw new Error('OneDrive hat keine Adresse für das Bild geliefert.');
   return { url };
 }
+/* Scannen: überall die Kamera als Symbol, daneben das Bild-Symbol zum Ablegen einer Datei (Wunsch der Lehrkraft, 16.12.2026) */
+function scanBtn(onclick) { const b = iconBtn('camera', 'Scannen', onclick); b.classList.add('primary'); return b; }
 async function scanDialog(cls, tab, st, col, onChange) {
   const box = h('div', {}), busy = h('span', { class: 'hint' }), urls = [], imgs = {};
   const draw = () => {
     const pages = scanPages(tab, st.id, col.id);
-    if (!pages.length) { box.replaceChildren(h('p', { class: 'hint' }, 'Noch kein Scan. Oben auf „Dokument scannen“ tippen.')); return; }
+    if (!pages.length) { box.replaceChildren(); return; }
     box.replaceChildren(...pages.map((p, i) => {
       const img = new Image();
       const cv = h('canvas', { role: 'img', 'aria-label': 'Seite ' + (i + 1) });
@@ -3910,11 +3912,10 @@ async function scanDialog(cls, tab, st, col, onChange) {
     box.after(inp); inp.click();
   };
   draw();
-  await dlg('Scan – ' + st.name, h('div', {},
+  await dlg(st.name, h('div', {},
     h('p', { class: 'hint' }, cls.name + ' · ' + tab.name + ' · ' + col.name + (auth ? '' : ' – nicht bei OneDrive angemeldet: Die Scans liegen vorerst nur auf diesem Gerät.')),
-    h('div', { class: 'scantools' }, h('button', { type: 'button', class: 'primary', onclick: async () => { await docScanner(cls, tab, col, st.id); draw(); onChange(); render(); } }, 'Scannen'),
+    h('div', { class: 'scantools' }, scanBtn(async () => { await docScanner(cls, tab, col, st.id); draw(); onChange(); render(); }),
       iconBtn('image', 'Datei oder PDF auswählen', () => pick(false)), busy),
-    h('p', { class: 'hint' }, 'Der Scanner findet das Blatt, zieht es gerade und hellt es auf. Mehrere Seiten nacheinander; mit „Nächster ›“ weiter zum nächsten Schüler.'),
     box), [{ label: 'Schließen', value: null }]);
   urls.forEach(u => URL.revokeObjectURL(u));
   onChange();
@@ -4377,9 +4378,9 @@ async function editExam(tab, col, draft) {
   const r = await dlg('Erwartungshorizont – ' + col.name, h('div', {},
     h('h3', { class: 'sec' }, 'Musterlösung mit Erwartungen'),
     h('p', { class: 'hint' }, 'Ihre Lösung bzw. Ihren Erwartungshorizont scannen, fotografieren oder als PDF oder Word-Datei ablegen. Korrifix liest diese Seiten bei jeder Prüfung mit. Eine mit „Leistung erstellen“ erstellte Arbeit steht hier schon von selbst.'),
-    h('div', { class: 'scantools' }, h('button', { type: 'button', class: 'primary', onclick: async () => {
+    h('div', { class: 'scantools' }, scanBtn(async () => {
       await docScanner(null, null, null, null, { label: 'Musterlösung', onPage: async buf => { const name = 'scan-' + uid() + '.jpg'; await scanStore('readwrite', s => s.put(buf, name)); ex.sol.push({ name, t: nowIso() }); ex._added.push(name); } });
-      drawSol(); } }, 'Scannen'),
+      drawSol(); }),
       iconBtn('image', 'Bild, PDF oder Word-Datei auswählen', () => pick(false)), readBtn), solMsg,
     solBox,
     field('Die ganze Arbeit: Aufgabenstellung und Hinweise (wird Korrifix mitgegeben)', textTa),
@@ -6735,7 +6736,7 @@ async function mkDialog(tab, col) {
         iconBtn('trash', 'Vorlage entfernen', () => setLay(null))),
       h('label', { class: 'switchrow' }, h('span', {}, 'Für dieses Fach merken', h('small', {}, 'Neue Leistungen in „' + tab.name + '“ beginnen mit dieser Vorlage')),
         h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!(fach && fach.id === l.id), onchange: e => merke(e.target.checked) }))
-    ] : [h('div', { class: 'scantools' }, h('button', { type: 'button', onclick: layScan }, 'Scannen'), iconBtn('image', 'Word-Datei, PDF oder Bild auswählen', layPick),
+    ] : [h('div', { class: 'scantools' }, scanBtn(layScan), iconBtn('image', 'Word-Datei, PDF oder Bild auswählen', layPick),
       fach ? h('button', { type: 'button', onclick: () => setLay(examCopy(fach)) }, '„' + fach.name + '“ nehmen') : null)]));
   };
   drawLay();
@@ -6913,9 +6914,9 @@ async function mkDialog(tab, col) {
   await dlg('Leistung erstellen – ' + col.name, h('div', { class: 'mkdlg' },
     h('h3', { class: 'sec' }, 'Material'),
     h('p', { class: 'hint' }, 'Die bearbeiteten Arbeitsblätter oder Buchseiten scannen, fotografieren oder als PDF ablegen.'),
-    h('div', { class: 'scantools' }, h('button', { type: 'button', class: 'primary', onclick: async () => {
+    h('div', { class: 'scantools' }, scanBtn(async () => {
       await docScanner(null, null, null, null, { label: 'Material', onPage: async buf => { const name = 'scan-' + uid() + '.jpg'; await scanStore('readwrite', s => s.put(buf, name)); mk.mat.push({ name, t: nowIso() }); } });
-      touch(); scanSync(); drawMat(); } }, 'Scannen'), iconBtn('image', 'Datei oder PDF auswählen', () => pick(false))),
+      touch(); scanSync(); drawMat(); }), iconBtn('image', 'Datei oder PDF auswählen', () => pick(false))),
     matBox,
     h('h3', { class: 'sec low' }, 'Layout-Vorlage (freiwillig)'),
     h('p', { class: 'hint' }, 'Eine Arbeit, deren Aussehen eingehalten werden soll: Word, PDF oder Scan. Der Inhalt kommt nur aus dem Material.'),
