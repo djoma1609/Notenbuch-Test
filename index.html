@@ -137,6 +137,17 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 dialog.dlg textarea.notein { min-height: 110px; }
 .dictrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 button.rec { background: var(--bad); border-color: var(--bad); color: #fff; }
+/* Diktieren: auf Handy und iPad rund unten am Bildschirm (Wunsch der Lehrkraft, 16.12.2026); über der Tastatur rechts, weil Safari dort mittig seine Adresse zeigt */
+button.iconbtn.mic.rec { background: var(--bad); border-color: var(--bad); color: #fff; }
+@media (pointer: coarse) {
+  .micfab { position: fixed; z-index: 45; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); margin-left: -29px; }
+  button.iconbtn.mic.micfab { width: 58px; height: 58px; box-shadow: 0 4px 16px rgba(0, 0, 0, .22); }
+  button.iconbtn.mic.micfab:not(.rec) { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  html.kb .micfab { bottom: auto; top: calc(var(--vvt, 0px) + var(--vvh, 100vh) - 70px); left: auto; right: 14px; margin-left: 0; }
+  body:has(.micfab) { padding-bottom: 100px; }
+  body:has(.undobar) .micfab { bottom: calc(84px + env(safe-area-inset-bottom)); }
+  body.gpad-open .micfab, body.haskibar .micfab { display: none; }
+}
 .qpanel { border: 1px solid var(--line); border-radius: 14px; background: var(--head); padding: 8px 10px 10px; margin: 0 0 12px; }
 .qhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .qhead select { flex: 1; min-width: 0; }
@@ -213,7 +224,7 @@ thead th.name { position: relative; z-index: 3; }
 .cn { display: none; }
 .scroll.xwide td.c1 > .cn { display: block; position: absolute; z-index: 1; top: 4px; left: 8px; width: max-content; max-width: 230px; font-size: 12.5px; line-height: 15px; font-weight: 600; color: #3c3a35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; pointer-events: none; opacity: 0; }
 .scroll.nameup th.name, .scroll.nameup td.name { position: relative; }
-/* Zum Ausprobieren: Namen quer am linken Rand (Adresse mit ?namen=quer) */
+/* Namen quer am linken Rand */
 .scroll.quer.xwide tbody td:not(.name), .scroll.quer.xwide tfoot td:not(.name) { padding-top: 7px; }
 .scroll.quer.xwide td.c1 > .cn { top: 0; left: -2px; bottom: 0; width: 34px; max-width: none; display: flex; align-items: center; justify-content: center; background: var(--head); border-right: 1px solid var(--line); box-sizing: border-box; }
 .scroll.quer.xwide tbody td { height: 66px; box-sizing: border-box; }
@@ -669,6 +680,15 @@ html.edel { --gold: #b08d4a; --serif: ui-serif, "New York", Georgia, serif; }
 .edel dialog.dlg .dlg-head h2 { font-family: var(--serif); font-size: 19px; font-weight: 600; }
 .edel dialog.dlg h3.sec { color: #7a6233; font-weight: 600; letter-spacing: 1px; }
 .edel button.primary { box-shadow: none; }
+/* Eingabefelder: kein Kasten – oben offen, Seiten nur angedeutet, kräftige Grundlinie (Wunsch der Lehrkraft, 16.12.2026) */
+html.edel { --fl: #8c774a; --fs: rgba(140, 119, 74, .5); }
+.edel :is(input[type=text], input[type=number], input[type=password], select, textarea):not(td.cell .grade, .sc-top *),
+.edel button.check:not(.on) { border: 1px solid transparent; border-radius: 0;
+  background: linear-gradient(var(--fl), var(--fl)) center bottom / 100% 1.5px no-repeat, linear-gradient(to top, var(--fs), transparent) left bottom / 1px 38% no-repeat, linear-gradient(to top, var(--fs), transparent) right bottom / 1px 38% no-repeat; }
+.edel :is(input[type=text], input[type=number], input[type=password], select, textarea):focus:not(td.cell .grade, .sc-top *, .bad) { --fl: var(--accent); outline: none; --fs: var(--accent); background-size: 100% 2.5px, 1px 38%, 1px 38%; background-color: rgba(14, 60, 53, .045); }
+/* Haken: nur das grüne Zeichen, keine Fläche */
+.edel button.check.on { background: none; border-color: transparent; color: #24824f; font-size: 26px; font-weight: 600; line-height: 1; }
+.edel button.sig.on { background: none; border-color: transparent; color: #24824f; font-size: 19px; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -1427,6 +1447,7 @@ ICONS.camera = '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l
 ICONS.image = '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>';
 ICONS.trash = '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>';
 ICONS.undo = '<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>';
+ICONS.stop = '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>';
 ICONS.chat = '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>';
 ICONS.jup = '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>';
 ICONS.jdown = '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>';
@@ -1811,6 +1832,13 @@ function nameBtn(st) {
   return h('button', { class: 'namebtn', title: 'Notizen zu ' + st.name, onclick: () => studentNotes(st) },
     st.name, n ? h('span', { class: 'nbadge', 'aria-label': n + ' Notizen' }, n) : null);
 }
+/* Knopf zum Diktieren: überall dasselbe Mikrofon; während der Aufnahme rot mit Quadrat zum Anhalten */
+function micBtn(onclick) {
+  const b = iconBtn('voice', 'Diktieren', onclick);
+  b.classList.add('mic');
+  b.setRec = on => { b.classList.toggle('rec', on); b.innerHTML = svgIcon(ICONS[on ? 'stop' : 'voice'], 20); b.title = on ? 'Aufnahme anhalten' : 'Diktieren'; b.setAttribute('aria-label', b.title); };
+  return b;
+}
 async function studentNotes(st) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const ta = h('textarea', { class: 'notein', placeholder: 'Notiz tippen oder diktieren …', 'aria-label': 'Neue Notiz' });
@@ -1836,16 +1864,15 @@ async function studentNotes(st) {
   draw();
   const row = h('div', { class: 'dictrow' });
   if (SR) {
-    const mic = h('button', { type: 'button' }, '🎤 Diktieren');
-    mic.addEventListener('click', () => {
+    const mic = micBtn(() => {
       if (rec) { stop(); return; }
       const base = ta.value ? ta.value.replace(/\s*$/, ' ') : '';
       try {
         rec = new SR(); rec.lang = 'de-DE'; rec.continuous = true; rec.interimResults = true;
         rec.onresult = e => { let s = ''; for (const r of e.results) s += r[0].transcript; ta.value = base + s; };
         rec.onerror = e => { msg.textContent = e.error === 'not-allowed' ? 'Mikrofon nicht freigegeben. Bitte erlauben oder die Mikrofon-Taste der Tastatur nutzen.' : 'Diktieren ist hier nicht möglich – bitte die Mikrofon-Taste der Tastatur nutzen.'; };
-        rec.onend = () => { rec = null; mic.textContent = '🎤 Diktieren'; mic.classList.remove('rec'); };
-        rec.start(); mic.textContent = '■ Stopp'; mic.classList.add('rec'); msg.textContent = 'Ich höre zu …';
+        rec.onend = () => { rec = null; mic.setRec(false); };
+        rec.start(); mic.setRec(true); msg.textContent = 'Ich höre zu …';
       } catch (e) { rec = null; msg.textContent = 'Diktieren ist hier nicht möglich – bitte die Mikrofon-Taste der Tastatur nutzen.'; }
     });
     row.append(mic);
@@ -2246,7 +2273,8 @@ function quickToggle(cls, tab) {
   QE = { clsId: cls.id, tabId: tab.id, rows: [] };
   render();
   const ta = QE.el && QE.el.querySelector('textarea');
-  if (ta) ta.focus();
+  // Auf Handy und iPad ist nichts angeklickt: sonst verdeckt die Tastatur gleich den halben Bildschirm
+  if (ta && !matchMedia('(pointer: coarse)').matches) ta.focus();
 }
 /* Noch nicht eingetragene Vorschläge in der Tabelle gestrichelt markieren. */
 function quickMark() {
@@ -2364,8 +2392,7 @@ function quickPanel(cls, tab) {
   const stop = QE.stop = () => { want = false; if (rec) { try { rec.stop(); } catch (e) {} } };
   const tools = h('div', { class: 'dictrow' });
   if (SR) {
-    const mic = h('button', { type: 'button' }, '🎤 Diktieren');
-    mic.addEventListener('click', () => {
+    const mic = micBtn(() => {
       if (want || rec) { stop(); return; }
       want = true; idle = 0; listen();
     });
@@ -2396,12 +2423,13 @@ function quickPanel(cls, tab) {
           rec = null;
           idle = heard ? 0 : idle + 1;
           if (want && QE && idle < 8) { setTimeout(listen, 200); return; }
-          want = false; mic.textContent = '🎤 Diktieren'; mic.classList.remove('rec');
+          want = false; mic.setRec(false);
           if (msg.textContent === 'Ich höre zu …') msg.textContent = '';
         };
-        rec.start(); mic.textContent = '■ Stopp'; mic.classList.add('rec'); msg.textContent = 'Ich höre zu …';
-      } catch (e) { rec = null; want = false; mic.textContent = '🎤 Diktieren'; mic.classList.remove('rec'); msg.textContent = 'Diktieren ist hier nicht möglich – bitte die Mikrofon-Taste der Tastatur nutzen.'; }
+        rec.start(); mic.setRec(true); msg.textContent = 'Ich höre zu …';
+      } catch (e) { rec = null; want = false; mic.setRec(false); msg.textContent = 'Diktieren ist hier nicht möglich – bitte die Mikrofon-Taste der Tastatur nutzen.'; }
     };
+    mic.classList.add('micfab');
     tools.append(mic);
   }
   if (/iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document)
@@ -2612,12 +2640,8 @@ async function importStudents(cls) {
    während die Spalten darunter durchgleiten. Ein Wisch mit Finger oder Stift springt genau eine Spalte weiter. */
 const tableX = {};   // Seitwärts-Stellung je Reiter, bleibt beim Neuzeichnen erhalten
 let safeTop = null;
-// Nur Testseite, zum Ausprobieren: ?namen=quer legt die Namen quer an den linken Rand (bis der Reiter im Browser geschlossen wird), ?namen=oben wieder zurück
-const NAMES_QUER = (() => {
-  if (!IS_TEST) return false;
-  const q = new URLSearchParams(location.search).get('namen');
-  try { if (q) sessionStorage.setItem('namen', q); return (q || sessionStorage.getItem('namen')) === 'quer'; } catch (e) { return q === 'quer'; }
-})();
+// Namen quer am linken Rand (Wunsch der Lehrkraft, 16.12.2026). Testseite: ?namen=oben zeigt zum Vergleich die frühere Darstellung
+const NAMES_QUER = !(IS_TEST && new URLSearchParams(location.search).get('namen') === 'oben');
 const QUER_W = NAMES_QUER ? 32 : 0;
 function stickHeads() {
   if (safeTop == null) {
