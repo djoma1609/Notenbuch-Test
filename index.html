@@ -3918,14 +3918,11 @@ async function editExam(tab, col, draft) {
   const ex = draft || examCopy(col.exam || { text: '', tasks: [], key: EXAM_KEY.slice(), tend: false });
   fixExamText(ex);
   ex.sol = ex.sol || []; ex._added = ex._added || [];
-  // Neue Arbeit: zuerst fragen, ob sie differenziert ist (bis zu 3 Stufen).
+  // Neue Arbeit: kurz sagen, dass der Erwartungshorizont noch fehlt. Stufen stellt man im Fenster unter „Differenzierung“ ein (Wunsch der Lehrkraft, 16.12.2026).
   if (!col.exam && !draft && !ex.diff) {
-    const n = await dlg('Erwartungshorizont festlegen', h('div', {},
-      h('p', {}, 'Für „' + col.name + '“ steht noch kein Erwartungshorizont. Den brauchst du zum Korrigieren: Aufgaben, Punkte und erwartete Lösung.'),
-      h('p', {}, 'Vorab: Gibt es die Aufgaben in mehreren Schwierigkeitsstufen, von denen die Schüler je Aufgabe eine wählen?')),
-      [{ label: 'Nein', value: 1 }, { label: '2 Stufen', value: 2 }, { label: '3 Stufen', value: 3 }, { label: 'Abbrechen', value: null }]);
-    if (n == null) return;
-    if (n > 1) ex.diff = { levels: examCopy(EXAM_LEVEL_DEFAULT[n]) };
+    const go = await dlg('Erwartungshorizont festlegen', h('p', {}, 'Für „' + col.name + '“ steht noch kein Erwartungshorizont. Den brauchst du zum Korrigieren: Aufgaben, Punkte und erwartete Lösung.'),
+      [{ label: 'Abbrechen', value: null }, { label: 'Festlegen', primary: true, button: true, value: 'ok' }]);
+    if (!go) return;
   }
   if (!ex.tasks.length) ex.tasks.push({ id: uid(), name: 'Aufgabe 1', max: 4, exp: '' });
   const list = h('div', {}), total = h('p', { class: 'hint' });
