@@ -1684,9 +1684,8 @@ function schuleFields() {
   const s = S.settings.schule || {};
   const land = h('select', {}, h('option', { value: '' }, '– bitte wählen –'), ...LAENDER.map(l => h('option', { value: l, selected: l === s.land }, l)));
   const form = h('select', {}, h('option', { value: '' }, '– bitte wählen –'), ...SCHULFORMEN.map(f => h('option', { value: f, selected: f === s.form }, f)));
-  const genau = h('input', { type: 'text', value: s.genau || '', placeholder: 'z. B. IGS, Oberstufe, Förderschwerpunkt Lernen', autocomplete: 'off' });
-  return { el: h('div', {}, field('Bundesland', land), field('Schulform', form), field('Genauer (freiwillig)', genau)),
-    read: () => ({ land: land.value, form: form.value, genau: genau.value.trim() }) };
+  return { el: h('div', {}, field('Bundesland', land), field('Schulform', form)),
+    read: () => ({ land: land.value, form: form.value }) };
 }
 function saveSchule(v) { S.settings.schule = v; S.settings.m = nowIso(); save(); }
 async function schuleDialog() {
@@ -6400,7 +6399,7 @@ async function mkTake(cls, tab, col, f, files, force) {
    Schulform, Bundesland („Meine Schule“) und den gewählten Anspruch an. Gleicher Text wie in der Anleitung am Laptop. */
 function mkPersona(job) {
   const s = job.schule || {}, kl = job.klassenstufe ? 'Klasse ' + job.klassenstufe : 'die genannte Klasse';
-  const schule = (s.form && s.form !== 'Andere' ? s.form : 'allgemeinbildende Schule') + (s.genau ? ' (' + s.genau + ')' : '');
+  const schule = (s.form && s.form !== 'Andere' ? s.form : 'allgemeinbildende Schule');
   return `Du bist eine erfahrene Lehrkraft für das Fach „${job.kopf.fach}“ (Schulform: ${schule}${s.land ? ', ' + s.land : ''}) und erstellst eine schriftliche Überprüfung für ${kl}, Anspruch: ${job.anspruch || 'mittel'}.
 - Halte dich an den Lehrplan ${s.land ? 'dieses Bundeslandes' : 'der Schulform'} und benutze die dort üblichen Operatoren und Anforderungsbereiche. Die Mischung passt zu Klassenstufe und Anspruch: „grundlegend“ vor allem Wiedergeben und einfaches Anwenden, „mittel“ etwa ein Drittel Wiedergeben, die Hälfte Anwenden, der Rest Begründen, „erhöht“ mehr Übertragen, Begründen und Beurteilen. In der Grundschule vor allem Wiedergeben und einfaches Anwenden.
 - Prüfe nur, was im Material geübt wurde, altersgerecht und eindeutig formuliert, ohne Fangfragen und doppelte Verneinungen.
@@ -6841,7 +6840,7 @@ async function mkDialog(tab, col) {
       klasse: cls ? { id: cls.id, name: cls.name } : null, fach: { id: tab.id, name: tab.name }, leistung: { id: col.id, name: col.name },
       kopf: { fach: tab.name, klasse: cls ? cls.name : '', titel: mk.titel || col.name, thema: mk.thema },
       wunsch: mk.wunsch, dauer: mk.dauer, punkte: mk.punkte, stufen: mk.stufen || undefined,
-      klassenstufe: mk.stufe || undefined, anspruch: mk.anspruch || 'mittel', schule: S.settings.schule || undefined,
+      klassenstufe: mk.stufe || undefined, anspruch: mk.anspruch || 'mittel', schule: S.settings.schule ? { land: S.settings.schule.land, form: S.settings.schule.form } : undefined,
       material: mk.mat.map(s => ({ datei: s.name, drehung: s.r || 0 })),
       // Laptop: wertet die Vorlage aus und schreibt „layout“ in die Beschreibung; gebaut wird die Word-Datei dann hier (layBuild)
       vorlage: !mk.lay || IS_KOLLEGEN ? undefined : { id: mk.lay.id, art: mk.lay.art, seiten: (mk.lay.seiten || []).map(s => ({ datei: s.name, drehung: s.r || 0 })), layout: mk.lay.a || undefined,
