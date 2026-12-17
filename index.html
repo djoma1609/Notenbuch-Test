@@ -572,6 +572,8 @@ dialog.exfulldlg::backdrop { background: var(--panel); }
 .mkbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .mkbtns button { flex: 1 1 200px; }
 .exrow[hidden], .mkbtns[hidden] { display: none; }
+/* Ohne Korrifix: grau, beim Antippen kommt ein kurzer Hinweis (Wunsch der Lehrkraft, 17.12.2026) */
+button.kfzu, label.kfzu { opacity: .42; box-shadow: none; filter: grayscale(1); }
 button.mkgo { display: block; width: 100%; margin: 2px 0 14px; }
 button.filelink { text-align: left; background: none; border: none; padding: 6px 0; color: inherit; font: inherit; min-height: 44px; cursor: pointer; }
 button.filelink { white-space: normal; min-width: 0; }
@@ -1583,12 +1585,12 @@ function renderDrawer() {
     sec('Allgemein'),
     ...act('Einrichtung', () => { toggleDrawer(false); setTimeout(intro, 250); }),
     ...act('Rundgang', () => { toggleDrawer(false); setTimeout(tour, 250); }),
-    ...act('Meine Schule', schuleDialog),
+    ...(kiFree() ? act('Meine Schule', schuleDialog) : []),
     ...act(IS_KOLLEGEN ? 'Korrifix-Zugangscode' : 'Korrifix freischalten', kiCodeDialog),
-    ...act('Korrifix-Verbrauch', kiUseDialog),
+    ...(kiFree() ? act('Korrifix-Verbrauch', kiUseDialog) : []),
     ...act('Name in der Begrüßung', editName),
     // Schriftprobe für Punkte, Haken und Berichtigungen: in einer eigenen, großen Ansicht statt in der schmalen Leiste
-    h('button', { type: 'button', class: 'row', onclick: () => { toggleDrawer(false); handDialog(); } }, 'Meine Handschrift'),
+    kiFree() ? h('button', { type: 'button', class: 'row', onclick: () => { toggleDrawer(false); handDialog(); } }, 'Meine Handschrift') : null,
     ...act('Sicherung', backupDialog),
     ...act('Automatischer Abgleich', syncDialog, false, syncBtn),
     sec('Darstellung der Leiste'),
@@ -1699,6 +1701,7 @@ async function schuleDialog() {
 async function intro() {
   try { localStorage.setItem(INTRO_KEY, '1'); } catch (e) {}
   const mobil = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const mitKf = f => { f.kf = true; return f; };   // Schritt nur mit Korrifix
   // Jeder Schritt liefert { t: Überschrift, el: Inhalt, save?: Eingaben übernehmen }
   const steps = [
     () => ({ t: 'Willkommen', el: [
@@ -1710,21 +1713,21 @@ async function intro() {
       return { t: 'Begrüßung', el: [field('Dein Vorname (leer lassen für keine Anrede)', nm)],
         save: () => { const v = nm.value.trim(); if (v !== (S.settings.name || '')) { S.settings.name = v; S.settings.m = nowIso(); save(); greet(); } } };
     },
-    () => {
+    IS_KOLLEGEN ? () => {
+      const kc = h('input', { type: 'text', value: kiCode(), autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+      return { t: 'Korrifix freischalten', el: [h('p', {}, 'Korrifix ist die Erweiterung zum Pultbuch: Leistungen vorbereiten und korrigieren lassen, Noten aus freien Sätzen eintragen. Es macht nur Vorschläge, du entscheidest. Der Code steht in deiner Einladung. Ohne Code bleibt das Feld leer.'), field('Korrifix-Zugangscode', kc)],
+        save: async () => { const v = kc.value.trim(); if (v && v !== kiCode() && !await kiCheck(v)) { alert('Der Korrifix-Zugangscode stimmt nicht. Bitte noch einmal ansehen oder das Feld leer lassen.'); return false; } kiSetKey(v); } };
+    } : null,
+    mitKf(() => {
       const sf = schuleFields(), old = JSON.stringify(sf.read());
       return { t: 'Meine Schule', el: [h('p', {}, 'Danach richtet Korrifix Leistungen aus: Lehrplan, Operatoren und Anforderungsbereiche deines Landes, passend zur Schulform.'), sf.el],
         save: () => { if (JSON.stringify(sf.read()) !== old) saveSchule(sf.read()); } };
-    },
+    }),
     // Handy und iPad: Home-Bildschirm, Laptop: Favoritenleiste
     () => ({ t: mobil ? 'Auf den Home-Bildschirm' : 'In die Favoritenleiste', el: [h('p', {}, ...[].concat(homeHint())),
       h('p', { class: 'hint' }, mobil ? 'Vom Home-Bildschirm aus startet das Pultbuch wie eine App, und der Browser löscht die Daten nicht nach längerer Pause.'
         : 'Auf iPad und Handy legst du es stattdessen auf den Home-Bildschirm. Wie das geht, steht dort an dieser Stelle.')] }),
-    IS_KOLLEGEN ? () => {
-      const kc = h('input', { type: 'text', value: kiConf().key || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-      return { t: 'Korrifix freischalten', el: [h('p', {}, 'Mit Korrifix können Leistungen vorbereitet und korrigiert sowie Noten aus freien Sätzen eingetragen werden. Sie macht nur Vorschläge, du entscheidest. Der Code ist in deiner Einladung enthalten.'), field('Korrifix-Zugangscode', kc)],
-        save: () => { const v = kc.value.trim(); if (v !== (kiConf().key || '')) { try { localStorage.setItem(KI_KEY, JSON.stringify(Object.assign({}, kiConf(), { on: !!v, key: v }))); } catch (e) {} if (applyEdel()) render(); } } };
-    } : null,
-    () => {   // Eigene Schrift ist freiwillig; fehlende Zeichen setzt handText in einer Ersatzschrift.
+    mitKf(() => {   // Eigene Schrift ist freiwillig; fehlende Zeichen setzt handText in einer Ersatzschrift.
       const cv = h('canvas', { class: 'introhand', width: 640, height: 130, role: 'img', 'aria-label': 'Beispiel: 17 von 20 Punkten, Note 2+' }), own = h('p', { class: 'hint' });
       const btn = h('button', { type: 'button', onclick: async () => { await handDialog(); draw(); } });
       const draw = () => {
@@ -1736,18 +1739,21 @@ async function intro() {
       draw();
       return { t: 'Deine Handschrift', el: [h('p', {}, 'Punkte, Noten und Berichtigungen können in deiner eigenen Handschrift auf den korrigierten Arbeiten stehen. Dafür schreibst du die Zeichen einmal mit Stift oder Finger.'),
         cv, own, h('p', {}, btn), h('p', { class: 'hint' }, 'Geht auch später: Lasche rechts, „Meine Handschrift“.')] };
-    },
+    }),
     () => ({ t: 'Abgleich mit OneDrive', el: auth ? [h('p', {}, 'Der Abgleich ist schon eingerichtet. Deine Daten liegen auf deinen Geräten und in deinem eigenen OneDrive.')] : [
       h('p', {}, 'Mit deinem Microsoft-Konto gleicht das Pultbuch dein Handy, Tablet und Laptop ab. Es sichert alles in deinem eigenen OneDrive. Ein kostenloses Konto (outlook.com) genügt.'),
       h('p', {}, h('button', { type: 'button', onclick: () => { try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) {} login(false); } }, 'Jetzt anmelden')),
       h('p', { class: 'hint' }, 'Geht auch später: Lasche rechts, „Automatischer Abgleich“.')] })
   ].filter(Boolean);
-  for (let i = 0; i < steps.length;) {
+  const alle = steps;
+  for (let i = 0; ;) {
+    const steps = alle.filter(f => !f.kf || kiFree());
+    if (i >= steps.length) break;
     const s = steps[i](), last = i === steps.length - 1;
     const r = await dlg(s.t, h('div', { class: 'intro' }, h('p', { class: 'hint' }, 'Schritt ' + (i + 1) + ' von ' + steps.length), ...s.el.filter(Boolean)),
       [i ? { label: '‹ Zurück', value: 'back' } : null, { label: last ? 'Rundgang ›' : 'Weiter ›', primary: true, button: true, cls: 'primary right', value: 'next' }].filter(Boolean));
     if (r === null) return;   // X
-    if (s.save) s.save();
+    if (s.save && await s.save() === false && r !== 'back') continue;
     i += r === 'back' ? -1 : 1;
   }
   tour();
@@ -1770,11 +1776,11 @@ async function tour() {
     ['#classTabs', 'Klassen', 'Deine Klassen. „+ Klasse“ legt eine neue an, lange drücken ändert die Reihenfolge.'],
     ['nav.tabs.sub', 'Schüler und Fächer', 'Je Klasse: der Reiter „Schüler“ und deine Fächer. Mit „+“ kommt ein Fach oder eine Liste dazu.'],
     ['.bar .seg', 'Halbjahr und Jahr', 'Umschalten zwischen 1. Halbjahr, 2. Halbjahr und Jahresnote. Lange drücken verdeckt die Noten (z. B. am Beamer).'],
-    ['button[aria-label="Neue Leistung"]', 'Neue Leistung', 'Eine Klassenarbeit, ein Test oder eine mündliche Note. Gleich beim Anlegen lässt sich mit „Leistung erstellen“ die Arbeit von Korrifix entwerfen.'],
-    ['th .colbtn', 'Leistung', 'Antippen: Leistung bearbeiten (Scans, Korrektur, „Leistung erstellen“). Lange drücken: Leistung löschen.'],
-    ['button[aria-label^="Schnelleingabe"]', 'Schnelleingabe', 'Noten tippen oder diktieren, z. B. „Lena 2, Tom 3+“. Mit Korrifix versteht sie auch freiere Sätze.'],
-    ['button[aria-label^="Klausuren von Korrifix"], button[aria-label^="Korrektur anstoßen"]', 'Korrektur', 'Gescannte Arbeiten von Korrifix vorkorrigieren lassen und Vorschläge übernehmen. Eingetragen wird nur, was du bestätigst.'],
-    ['#drawerTab', 'Einstellungen', 'Hier sind Abgleich, Sicherung, Meine Schule, Meine Handschrift, Korrifix und dieser Rundgang.'],
+    ['button[aria-label="Neue Leistung"]', 'Neue Leistung', 'Eine Klassenarbeit, ein Test oder eine mündliche Note. ' + (kiFree() ? 'Gleich beim Anlegen lässt sich mit „Leistung erstellen“ die Arbeit von Korrifix entwerfen.' : 'Scans der Arbeiten lassen sich dort ablegen.')],
+    ['th .colbtn', 'Leistung', 'Antippen: Leistung bearbeiten' + (kiFree() ? ' (Scans, Korrektur, „Leistung erstellen“)' : '') + '. Lange drücken: Leistung löschen.'],
+    ['button[aria-label^="Schnelleingabe"]', 'Schnelleingabe', 'Noten tippen oder diktieren, z. B. „Lena 2, Tom 3+“.' + (kiFree() ? ' Mit Korrifix versteht sie auch freiere Sätze.' : '')],
+    ['button[aria-label^="Klausuren von Korrifix"], button[aria-label^="Korrektur anstoßen"]', 'Korrektur', 'Gescannte Arbeiten von Korrifix vorkorrigieren lassen und Vorschläge übernehmen. Eingetragen wird nur, was du bestätigst.' + (kiFree() ? '' : ' Grau, solange Korrifix nicht freigeschaltet ist.')],
+    ['#drawerTab', 'Einstellungen', kiFree() ? 'Hier sind Abgleich, Sicherung, Meine Schule, Meine Handschrift, Korrifix und dieser Rundgang.' : 'Hier sind Abgleich, Sicherung, Korrifix und dieser Rundgang.'],
     ['#fbTab', 'Rückmeldung', 'Fehler, Wünsche, Lob – über die Sprechblase kommt alles direkt an.']
   ];
   const seen = el => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
@@ -1811,18 +1817,24 @@ async function tour() {
     show();
   });
 }
-/* Korrifix freischalten: Zugangscode (Kollegen-Seite) oder eigener Schlüssel, liegt nur auf diesem Gerät (kiConf). */
+/* Korrifix freischalten: Zugangscode (Kollegen-Seite) oder eigener Schlüssel. Gilt über OneDrive auf allen Geräten (kiSync). */
 async function kiCodeDialog() {
-  const conf = kiConf();
-  const inp = h('input', { type: IS_KOLLEGEN ? 'text' : 'password', value: conf.key || '', placeholder: IS_KOLLEGEN ? '' : 'sk-ant-…', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const inp = h('input', { type: IS_KOLLEGEN ? 'text' : 'password', value: kiCode(), placeholder: IS_KOLLEGEN ? '' : 'sk-ant-…', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const was = IS_KOLLEGEN ? 'Der Code' : 'Der Schlüssel', msg = h('p', { class: 'hint', role: 'status' });
   const r = await dlg(IS_KOLLEGEN ? 'Korrifix-Zugangscode' : 'Korrifix freischalten', h('div', {}, field(IS_KOLLEGEN ? 'Code aus der Einladung' : 'Eigener Schlüssel (beginnt mit sk-ant-)', inp),
-    h('p', { class: 'hint' }, (IS_KOLLEGEN ? 'Der Code' : 'Der Schlüssel') + ' bleibt nur auf diesem Gerät. Leer lassen schaltet Korrifix wieder aus.')), [
+    h('p', { class: 'hint' }, auth ? was + ' gilt auf allen Geräten mit deiner OneDrive-Anmeldung und liegt nur in deinem eigenen OneDrive. Leer lassen schaltet Korrifix überall aus.'
+      : was + ' gilt zunächst nur auf diesem Gerät. Sobald du dich bei OneDrive anmeldest, gilt er auf allen angemeldeten Geräten. Leer lassen schaltet Korrifix aus.'), msg), [
     { label: 'Abbrechen', value: null },
-    { label: 'Übernehmen', primary: true, fn: () => ({ key: inp.value.trim() }) }
+    { label: 'Übernehmen', primary: true, fn: async () => {
+      const key = inp.value.trim();
+      if (key && key !== kiCode()) {
+        msg.textContent = 'Wird geprüft …';
+        if (!await kiCheck(key)) { msg.textContent = was + ' stimmt nicht. Bitte noch einmal ansehen.'; return KEEP; }
+      }
+      return { key };
+    } }
   ]);
-  if (!r) return;
-  try { localStorage.setItem(KI_KEY, JSON.stringify(Object.assign({}, conf, { on: !!r.key, key: r.key }))); } catch (e) {}
-  render();
+  if (r) kiSetKey(r.key);
 }
 
 /* ---------- Notizen je Schüler ----------
@@ -1896,7 +1908,89 @@ async function studentNotes(st) {
    und statt Namen gehen nur Kürzel (S1, S2 …) hinaus. */
 const KI_KEY = 'notenbuch.ki' + ENV;
 const kiConf = () => readJson(KI_KEY) || {};
-/* Edles Aussehen mit „mit Korrifix“ unter dem Namen, sobald auf diesem Gerät ein Korrifix-Code hinterlegt ist.
+const kiCode = () => String(kiConf().key || '').trim();
+const kiStore = v => { try { localStorage.setItem(KI_KEY, JSON.stringify(v)); } catch (e) {} };
+/* Pultbuch und Korrifix (Wunsch der Lehrkraft, 17.12.2026): Pultbuch verwaltet Noten und Scans, Korrifix erstellt und korrigiert.
+   Ohne Code sind „Korrektur“, „Leistung korrigieren“ und „Leistung erstellen“ grau und erklären beim Antippen Korrifix (kfInfo);
+   Nebensachen sind ausgeblendet. Schon korrigierte Arbeiten bleiben immer les- und bearbeitbar. */
+const kiFree = () => EDEL_VIEW === '1' || (EDEL_VIEW !== '0' && !!kiCode());
+const KF_TEXT = {
+  korrektur: ['Korrektur', 'Korrifix liest die gescannten Arbeiten und schlägt Punkte, Haken und Note vor. Übernommen wird nur, was du bestätigst.'],
+  korrigieren: ['Leistung korrigieren', 'Korrifix macht aus deiner Musterlösung den Erwartungshorizont, liest die gescannten Arbeiten und schlägt Punkte und Note vor.'],
+  erstellen: ['Leistung erstellen', 'Korrifix entwirft die Arbeit samt Erwartungshorizont, passend zu Klasse, Thema und Lehrplan.']
+};
+const kfZu = b => { b.classList.add('kfzu'); return b; };
+async function kfInfo(was) {   // true = danach freigeschaltet
+  const [titel, text] = KF_TEXT[was];
+  const r = await dlg(titel, h('div', {}, h('p', {}, text), h('p', { class: 'hint' }, 'Dafür brauchst du Korrifix, die Erweiterung zum Pultbuch.')),
+    [{ label: 'Schließen', value: null }, { label: 'Korrifix freischalten', primary: true, button: true, value: 'frei' }]);
+  if (r === 'frei') await kiCodeDialog();
+  return kiFree();
+}
+/* Einmal freischalten, gilt auf allen Geräten mit derselben OneDrive-Anmeldung: Der Code liegt in einer eigenen kleinen Datei im
+   App-Ordner (nicht in den Daten und nicht in Sicherungen). { key, m }: der jüngere Stand gilt, ein leerer Code schaltet überall aus.
+   Am Gerät (kiConf): m = wann geändert, tag = Stand der Datei, dirty = noch nicht hochgeladen. Beim Abmelden geht er vom Gerät. */
+const KI_FILE = APPROOT + DD + 'korrifix' + SFX + '.json';
+let kiSyncAt = 0, kiSyncing = false;
+function kiSetKey(key) {
+  const c = kiConf(); key = String(key || '').trim();
+  if (key === kiCode()) return;
+  kiStore({ on: !!key, key, m: nowIso(), tag: c.tag, dirty: true });
+  kiShown();
+  if (auth && navigator.onLine) getToken().then(t => t && kiSync(t, true)).catch(() => {});   // sonst beim nächsten Abgleich
+}
+function kiShown(later) {   // Ansicht nachziehen; kam der Code von einem anderen Gerät, erst wenn gerade nichts eingegeben wird
+  if (later && uiBusy()) { setTimeout(() => kiShown(true), 1500); return; }
+  render();
+  if (drawerOpen) renderDrawer();
+}
+async function kiSync(token, now) {
+  if (kiSyncing || (!now && !kiConf().dirty && Date.now() - kiSyncAt < 55000)) return;
+  kiSyncing = true;
+  try {
+    const hd = { Authorization: 'Bearer ' + token }, r = await fetch(KI_FILE, { headers: hd });
+    if (!r.ok && r.status !== 404) throw await httpError(r);
+    const item = r.ok ? await r.json() : null;
+    let far = null;
+    if (item && (item.eTag !== kiConf().tag || kiConf().dirty)) {
+      const url = item['@microsoft.graph.downloadUrl'] || item['@content.downloadUrl'];
+      let txt = null;
+      if (url) try { const d = await fetch(url, { cache: 'no-store' }); if (d.ok) txt = await d.text(); } catch (e) {}
+      if (txt == null) { const d = await fetch(KI_FILE + ':/content', { headers: hd }); if (!d.ok) throw await httpError(d); txt = await d.text(); }
+      try { far = JSON.parse(txt); } catch (e) { if (!kiConf().dirty) throw new Error('Korrifix-Datei ist nicht lesbar'); }
+    }
+    if (!auth) return;   // inzwischen abgemeldet
+    const c = kiConf();
+    if (far && typeof far.key === 'string' && (!c.m || String(far.m || '') >= c.m)) {
+      const neu = far.key.trim(), alt = kiCode();
+      kiStore({ on: neu ? (neu === alt ? c.on !== false : true) : false, key: neu, m: String(far.m || nowIso()), tag: item.eTag });
+      if (neu !== alt) kiShown(true);
+    } else if (c.dirty || far || (!item && c.key)) {
+      const m = c.m || nowIso();
+      const up = await fetch(KI_FILE + ':/content' + (item ? '' : '?@microsoft.graph.conflictBehavior=fail'), { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, item ? { 'If-Match': item.eTag } : {}, hd), body: JSON.stringify({ key: String(c.key || ''), m }) });
+      if (up.status === 409 || up.status === 412) return;   // ein anderes Gerät war schneller: beim nächsten Abgleich noch einmal
+      if (!up.ok) throw await httpError(up);
+      const tag = (await up.json()).eTag, c2 = kiConf();
+      if (!auth) return;
+      if ((c2.m || m) === m) { const n = Object.assign({}, c2, { m, tag }); delete n.dirty; kiStore(n); }
+    }
+    kiSyncAt = Date.now();
+  } finally { kiSyncing = false; }
+}
+function kiForget() { const c = kiConf(); if (c.tag && !c.dirty) { kiStore({}); kiShown(); } }   // Abmelden: Der Code bleibt im OneDrive und kommt mit der Anmeldung zurück
+/* Neuen Code kurz prüfen: false = falsch, sonst true. Ist der Dienst gerade nicht erreichbar, gilt der Code vorerst. */
+async function kiCheck(key) {
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const r = IS_KOLLEGEN
+      ? await fetch(KI_PROXY, { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-notenbuch-code': key },
+          body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 1, messages: [{ role: 'user', content: 'Hallo' }] }) })
+      : await fetch('https://api.anthropic.com/v1/models?limit=1', { signal: ctl.signal, headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' } });
+    const j = await r.json().catch(() => ({}));
+    return (j._status || r.status) !== 401;
+  } catch (e) { return true; } finally { clearTimeout(timer); }
+}
+/* Edles Aussehen mit „mit Korrifix“ unter dem Namen, sobald Korrifix freigeschaltet ist.
    Testseite: ?edel=1 zeigt es auch ohne Code (bis der Reiter geschlossen wird), ?edel=0 wieder aus. */
 const EDEL_VIEW = (() => {
   if (!IS_TEST) return '';
@@ -1905,7 +1999,7 @@ const EDEL_VIEW = (() => {
 })();
 let EDEL = false;
 function applyEdel() {   // gibt zurück, ob sich etwas geändert hat
-  const on = EDEL_VIEW === '1' || (EDEL_VIEW !== '0' && !!(kiConf().key || '').trim());
+  const on = kiFree();
   if (on === EDEL) return false;
   EDEL = on;
   document.documentElement.classList.toggle('edel', on);
@@ -2448,23 +2542,17 @@ function quickPanel(cls, tab) {
     tools.append(h('span', { class: 'hint' }, 'Tipp: Die Mikrofon-Taste der Tastatur versteht oft besser. Kurze Sätze mit Pause je Schüler.'));
 
   // KI-Zusatz: nur auf diesem Gerät, standardmäßig aus.
-  const conf = kiConf();
-  const kiOn = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!conf.on });
-  const kiKey = h('input', { type: 'password', value: conf.key || '', placeholder: IS_KOLLEGEN ? 'Code aus der Einladung' : 'sk-ant-…', autocomplete: 'off', 'aria-label': 'Zugangsschlüssel für Korrifix' });
+  const kiOn = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!kiConf().on });
   const kiBtn = h('button', { type: 'button' }, '✦ Korrifix fragen');
-  const kiShow = () => {
-    try { localStorage.setItem(KI_KEY, JSON.stringify({ on: kiOn.checked, key: kiKey.value.trim() })); } catch (e) {}
-    kiBtn.hidden = !(kiOn.checked && kiKey.value.trim());
-    if (applyEdel()) render();
-  };
-  kiOn.addEventListener('change', kiShow); kiKey.addEventListener('change', kiShow);
+  const kiShow = () => { kiBtn.hidden = !(kiFree() && kiOn.checked && kiCode()); };
+  kiOn.addEventListener('change', () => { kiStore(Object.assign({}, kiConf(), { on: kiOn.checked })); kiShow(); });
   kiShow();
   kiBtn.addEventListener('click', async () => {
     const text = ta.value.trim(); if (!text) { msg.textContent = 'Erst etwas tippen oder diktieren.'; return; }
     stop(); kiBtn.disabled = true; msg.textContent = 'Korrifix denkt nach …';
     try {
       const { c, t } = L();
-      const r = await askKI(c, t, text, colSel.value, kiKey.value.trim());
+      const r = await askKI(c, t, text, colSel.value, kiCode());
       if (!QE) return;
       answer.textContent = r.antwort; answer.hidden = !r.antwort;
       QE.rows = r.rows; draw(); msg.textContent = '';
@@ -2472,9 +2560,8 @@ function quickPanel(cls, tab) {
     kiBtn.disabled = false;
   });
   tools.append(kiBtn, msg);
-  const kiBox = h('details', { class: 'kibox' }, h('summary', {}, 'Korrifix-Hilfe (Zusatz)'),
+  const kiBox = h('details', { class: 'kibox', hidden: !kiFree() }, h('summary', {}, 'Korrifix-Hilfe (Zusatz)'),
     h('label', { class: 'switchrow' }, h('span', {}, 'Korrifix-Hilfe auf diesem Gerät', h('small', {}, 'Versteht freiere Sätze und beantwortet Fragen zu diesem Fach')), kiOn),
-    field(IS_KOLLEGEN ? 'Korrifix-Zugangscode (aus der Einladung, bleibt nur auf diesem Gerät)' : 'Zugangsschlüssel (bleibt nur auf diesem Gerät)', kiKey),
     h('p', { class: 'hint' }, 'Gesendet werden: Klasse, Fach, Leistungen, Noten und Ihr Satz – Schülernamen werden vorher durch Kürzel (S1, S2 …) ersetzt. Ein falsch verstandener Name kann im Satz unverändert mitgehen. Kosten fallen für Korrifix an.'));
 
   const apply = () => {
@@ -2833,6 +2920,7 @@ function renderGrades(panel, cls, tab) {
           h('span', { class: 'wide' }, label), h('span', { class: 'narrow' }, short)), () => setView(v), () => { rowView.mask = !rowView.mask; render(); }))),
     h('span', { class: 'grow' }),
     cls.students.length && tab.columns.length ? iconBtn('voice', 'Schnelleingabe: Noten tippen oder diktieren', () => quickToggle(cls, tab)) : null,
+    !kiFree() ? kfZu(iconBtn('inbox', 'Korrektur anstoßen (mit Korrifix)', () => kfInfo('korrektur'))) :
     (auth || IS_KOLLEGEN) ? iconBtn('inbox', IS_KOLLEGEN ? 'Klausuren von Korrifix vorkorrigieren lassen' : 'Korrektur anstoßen und Ergebnisse holen', () => fetchCorrections(cls, tab)) : null,
     iconBtn('export', 'CSV-Export', () => exportCsv(cls, tab, view))));
   if (QE && QE.tabId === tab.id) {
@@ -2965,16 +3053,26 @@ async function editColumn(tab, col, view) {
     { label: 'Abbrechen', value: null },
     { label: isNew ? 'Anlegen' : 'Speichern', primary: true, fn: () => (name.value.trim() && +factor.value > 0) ? 'ok' : (goMk = false, KEEP) }
   ];
-  if (!isNew && col.exam) actions.push({ label: 'Erwartungshorizont bearbeiten', value: 'exam' });
+  if (!isNew && col.exam && kiFree()) actions.push({ label: 'Erwartungshorizont bearbeiten', value: 'exam' });
   // „Leistung erstellen“ direkt unter „Leistung korrigieren“, auch schon beim Anlegen: speichert und öffnet dann das Fenster.
   let goMk = false;
-  const mkBtn = h('button', { type: 'button', class: 'mkgo', onclick: e => { goMk = true; e.target.closest('form').requestSubmit(); } }, 'Leistung erstellen');
+  const mkBtn = h('button', { type: 'button', class: 'mkgo', onclick: async e => {
+    const f = e.target.closest('form');
+    if (!kiFree()) { await kfInfo('erstellen'); kfPaint(); return; }
+    goMk = true; f.requestSubmit(); } }, 'Leistung erstellen');
+  // Ohne Korrifix: grau, der Schalter bleibt, wie er ist (ein vorhandener Erwartungshorizont geht nicht verloren)
+  const exRow = h('label', { class: 'switchrow', onclick: async e => {
+    if (kiFree()) return;
+    e.preventDefault(); await kfInfo('korrigieren'); kfPaint(); } },
+    h('span', {}, 'Leistung korrigieren', h('small', {}, 'Korrifix legt den Erwartungshorizont an, liest die Scans und schlägt Punkte und Note vor')), exam);
+  const kfPaint = () => [exRow, mkBtn].forEach(x => x.classList.toggle('kfzu', !kiFree()));
+  kfPaint();
   const r = await dlg(isNew ? 'Neue Leistung' : 'Leistung bearbeiten',
     h('div', {}, field('Bezeichnung', name),
       field('Zählt zu (z. B. ein Referat zu den Klassenarbeiten)', cat),
       h('label', { class: 'switchrow' }, h('span', {}, 'Unterschrift abhaken', h('small', {}, 'Je Schüler einen Haken setzen, sobald die Unterschrift vorliegt')), sign),
       h('label', { class: 'switchrow' }, h('span', {}, 'Scans ablegen', h('small', {}, 'Je Schüler die fotografierte Arbeit ablegen (liegt in deinem OneDrive)')), scan),
-      h('label', { class: 'switchrow' }, h('span', {}, 'Leistung korrigieren', h('small', {}, 'Erwartungshorizont mit Aufgaben und Punkten, Note nach Notenschlüssel; Korrifix kann die Scans vorab prüfen')), exam),
+      exRow,
       mkBtn,
       field('Halbjahr', half),
       field('Gewichtung innerhalb des Bereichs (z. B. 2 = zählt doppelt)', factor)), actions);
@@ -4085,7 +4183,7 @@ async function editExam(tab, col, draft) {
   ex.sol = ex.sol || []; ex._added = ex._added || [];
   // Neue Arbeit: kurz sagen, dass der Erwartungshorizont noch fehlt. Stufen stellt man im Fenster unter „Differenzierung“ ein (Wunsch der Lehrkraft, 16.12.2026).
   if (!col.exam && !draft && !ex.diff) {
-    const go = await dlg('Erwartungshorizont festlegen', h('p', {}, 'Für „' + col.name + '“ steht noch kein Erwartungshorizont. Den brauchst du zum Korrigieren: Aufgaben, Punkte und erwartete Lösung.'),
+    const go = await dlg('Erwartungshorizont festlegen', h('p', {}, 'Für „' + col.name + '“ steht noch kein Erwartungshorizont. Leg nur deine Musterlösung ab: Korrifix liest daraus Aufgaben, Punkte und erwartete Lösung.'),
       [{ label: 'Abbrechen', value: null }, { label: 'Festlegen', primary: true, button: true, value: 'ok' }]);
     if (!go) return;
   }
@@ -4161,6 +4259,11 @@ async function editExam(tab, col, draft) {
   // Musterlösung mit Erwartungen: Seiten liegen wie die Scans in der OneDrive, die KI liest sie bei jeder Prüfung mit.
   const solBox = h('div', { class: 'exsol' }), solMsg = h('p', { class: 'hint' }), urls = [];
   const readBtn = h('button', { type: 'button' }, '✦ Aufgaben daraus übernehmen');
+  // Neue Arbeit: Die Aufgaben stehen erst da, wenn Korrifix sie aus der Musterlösung gelesen hat (Wunsch der Lehrkraft, 17.12.2026).
+  const leer = () => ex.tasks.length <= 1 && !ex.tasks.some(t => (t.exp || '').trim());
+  const aufg = h('div', {}), aufgHint = h('p', { class: 'hint' }, 'Aufgaben, Punkte und Erwartungen legt Korrifix an, sobald deine Musterlösung hier liegt. Ändern kannst du danach alles.');
+  const showAufg = () => { aufg.hidden = !col.exam && leer() && !ex.sol.length; aufgHint.hidden = !aufg.hidden; };
+  const autoRead = () => { if (ex.sol.length && leer() && !rawPts().length && kiCode() && !readBtn.disabled) readBtn.click(); };
   const drawSol = () => {
     solBox.replaceChildren(...ex.sol.map((s, i) => {
       const cv = h('canvas', { role: 'img', 'aria-label': 'Musterlösung Seite ' + (i + 1) }), img = new Image();
@@ -4173,7 +4276,8 @@ async function editExam(tab, col, draft) {
           iconBtn('trash', 'Seite entfernen', () => { ex.sol.splice(i, 1); drawSol(); })),
         h('div', { class: 'scanimg' }, cv));
     }));
-    readBtn.hidden = !ex.sol.length;
+    readBtn.hidden = !ex.sol.length; readBtn.textContent = '✦ Aufgaben ' + (leer() ? '' : 'neu ') + 'daraus lesen';
+    showAufg();
   };
   const pick = camera => {
     const inp = h('input', { type: 'file', accept: camera ? 'image/*' : 'application/pdf,image/*,.docx,' + MK_DOCX, hidden: true, multiple: !camera, capture: camera ? 'environment' : null });
@@ -4214,7 +4318,7 @@ async function editExam(tab, col, draft) {
         }
         solMsg.textContent = '';
       } catch (e) { solMsg.textContent = 'Konnte nicht abgelegt werden: ' + e.message; }
-      drawSol();
+      drawSol(); if (files.length) autoRead();
     });
     solBox.after(inp); inp.click();
   };
@@ -4230,9 +4334,9 @@ async function editExam(tab, col, draft) {
       if (!tasks.length) throw new Error('Korrifix hat keine Aufgaben gefunden.');
       ex.tasks = tasks; draw();
       if (!(ex.text || '').trim() && o.text) { ex.text = String(o.text); textTa.value = ex.text; }
-      solMsg.textContent = tasks.length + ' Aufgaben übernommen – bitte Punkte und Erwartungen prüfen.';
+      solMsg.textContent = tasks.length + ' Aufgaben angelegt – bitte Punkte und Erwartungen prüfen.';
     } catch (e) { solMsg.textContent = e.message; }
-    readBtn.disabled = false;
+    readBtn.disabled = false; drawSol();
   });
   drawSol();
   const keyIns = [0, 1, 2, 3, 4].map(i => h('input', { type: 'text', inputmode: 'decimal', value: String((ex.key || EXAM_KEY)[i]), 'aria-label': 'Note ' + (i + 1) + ' ab Prozent' }));
@@ -4378,18 +4482,19 @@ async function editExam(tab, col, draft) {
   ];
   if (col.exam) actions.push({ label: 'Speichern und Noten neu berechnen', value: 'recalc' });
   if (col.exam) actions.push({ label: 'Erwartungshorizont entfernen', cls: 'danger left', value: 'del' });
-  const r = await dlg('Erwartungshorizont – ' + col.name, h('div', {},
-    h('h3', { class: 'sec' }, 'Musterlösung mit Erwartungen'),
-    h('p', { class: 'hint' }, 'Ihre Lösung bzw. Ihren Erwartungshorizont scannen, fotografieren oder als PDF oder Word-Datei ablegen. Korrifix liest diese Seiten bei jeder Prüfung mit. Eine mit „Leistung erstellen“ erstellte Arbeit steht hier schon von selbst.'),
-    h('div', { class: 'scantools' }, scanBtn(async () => {
-      await docScanner(null, null, null, null, { label: 'Musterlösung', onPage: async buf => { const name = 'scan-' + uid() + '.jpg'; await scanStore('readwrite', s => s.put(buf, name)); ex.sol.push({ name, t: nowIso() }); ex._added.push(name); } });
-      drawSol(); }),
-      iconBtn('image', 'Bild, PDF oder Word-Datei auswählen', () => pick(false)), readBtn), solMsg,
-    solBox,
-    field('Die ganze Arbeit: Aufgabenstellung und Hinweise (wird Korrifix mitgegeben)', textTa),
+  aufg.append(field('Die ganze Arbeit: Aufgabenstellung und Hinweise (wird Korrifix mitgegeben)', textTa),
     h('h3', { class: 'sec low' }, 'Differenzierung'), diffBox,
     h('h3', { class: 'sec low' }, 'Aufgaben'), list,
-    h('div', { class: 'exrow' }, h('button', { type: 'button', onclick: () => { ex.tasks.push({ id: uid(), name: 'Aufgabe ' + (ex.tasks.length + 1), max: 4, exp: '' }); draw(); } }, '+ Aufgabe'), total),
+    h('div', { class: 'exrow' }, h('button', { type: 'button', onclick: () => { ex.tasks.push({ id: uid(), name: 'Aufgabe ' + (ex.tasks.length + 1), max: 4, exp: '' }); draw(); } }, '+ Aufgabe'), total));
+  const r = await dlg('Erwartungshorizont – ' + col.name, h('div', {},
+    h('h3', { class: 'sec' }, 'Musterlösung mit Erwartungen'),
+    h('p', { class: 'hint' }, 'Deine Lösung scannen oder als Bild, PDF oder Word-Datei ablegen. Korrifix liest sie bei jeder Prüfung mit. Eine mit „Leistung erstellen“ erstellte Arbeit steht hier schon von selbst.'),
+    h('div', { class: 'scantools' }, scanBtn(async () => {
+      await docScanner(null, null, null, null, { label: 'Musterlösung', onPage: async buf => { const name = 'scan-' + uid() + '.jpg'; await scanStore('readwrite', s => s.put(buf, name)); ex.sol.push({ name, t: nowIso() }); ex._added.push(name); } });
+      drawSol(); autoRead(); }),
+      iconBtn('image', 'Bild, PDF oder Word-Datei auswählen', () => pick(false)), readBtn), solMsg,
+    solBox,
+    aufgHint, aufg,
     h('h3', { class: 'sec low' }, 'Notenschlüssel (ab wie viel Prozent der Punkte)'),
     h('div', { class: 'exkeys' }, keyIns.map((k, i) => h('div', { class: 'exkeyrow' }, h('span', {}, 'Note ' + (i + 1) + ' ab'), sliders[i], k, h('span', {}, '%'), ptsHint[i]))),
     h('p', { class: 'hint' }, 'Darunter: Note 6.'),
@@ -5294,9 +5399,8 @@ function examDialog(cls, tab, st, col) {
       pages.length && key ? h('button', { type: 'button', onclick: runKi }, '✦ Korrifix prüfen lassen') : null,
       k ? h('button', { type: 'button', onclick: takeAll }, 'Alle Vorschläge übernehmen') : null,
       kiMsg].filter(Boolean));
-    if (!pages.length) kiMsg.textContent = col.scan ? 'Noch kein Scan – Korrifix braucht die Seiten.' : '';
+    if (!pages.length) kiMsg.textContent = col.scan && kiFree() ? 'Noch kein Scan – Korrifix braucht die Seiten.' : '';
     else if (k && !kiMsg.dataset.busy) kiMsg.textContent = 'Vorschlag ' + (k.von ? 'von Korrifix ' : '') + 'vom ' + fmtTs(k.at) + (k.g ? ' · Rückmeldung: ' + k.g : '');
-    else if (!key) kiMsg.textContent = IS_KOLLEGEN ? 'Noch kein Vorschlag. Für Korrifix in den Einstellungen (Lasche rechts) den „Korrifix-Zugangscode“ eintragen.' : 'Noch kein Vorschlag. Korrigieren lassen: Arbeiten in den OneDrive-Ordner „Klausuren“ legen und Korrifix am Laptop starten, danach oben „Korrekturen holen“.';
   };
   const runKi = async () => {
     if (!await maskDialog(cls, tab, col, [st])) return;
@@ -7420,6 +7524,7 @@ async function sync(force) {
   let step = 'Anmeldung prüfen';
   try {
     const token = await getToken();
+    if (token) kiSync(token, force).catch(e => console.warn('Korrifix-Code:', e.message));
     if (!token) { setSync('login', 'Bitte erneut bei Microsoft anmelden.'); return; }
     if (auth.needPw && !auth.overwrite) { setSync('pw', PW_MSG); return; }
     const gen = dirtyGen;
@@ -7742,7 +7847,7 @@ async function syncDialog() {
   actions.push({ label: 'Sicherung', value: 'backup', modalOnly: true });
   actions.push({ label: 'Schließen', primary: !actions.some(a => a.primary), value: null });
   const r = await dlg('Automatischer Abgleich', body, actions);
-  if (r === 'logout') { auth = null; saveAuth(); clearTimeout(syncTimer); setSync('off'); }
+  if (r === 'logout') { auth = null; saveAuth(); kiForget(); clearTimeout(syncTimer); setSync('off'); }
   if (r === 'backup') backupDialog();
   if (r === 'unlock' || r === 'set') { await pwDialog(r); return syncDialog(); }
   if (pendingRender) { pendingRender = false; render(); }
