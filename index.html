@@ -243,7 +243,11 @@ button.sig { width: 26px; height: 26px; padding: 0; border-radius: 50%; font-siz
 button.sig.on { background: var(--good); border: 1.5px solid var(--good); color: #fff; }
 button.scn { width: 26px; height: 26px; padding: 0; border-radius: 7px; font-size: 12px; font-weight: 600; line-height: 1; flex: none; display: inline-flex; align-items: center; justify-content: center; color: #a39d92; border: 1.5px dashed #b9b4aa; background: transparent; }
 button.scn.on { background: var(--soft); border: 1.5px solid var(--accent); color: var(--accent); }
-.scantools { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; }
+.scantools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 14px 22px; margin: 16px 0; }
+.scantools button.iconbtn { width: 64px; height: 64px; }
+.scantools button.iconbtn svg { width: 30px; height: 30px; }
+.scantools .hint { flex: 1 0 100%; margin: 0; text-align: center; }
+.scantools .hint:empty { display: none; }
 button.pts { min-width: 26px; height: 26px; padding: 0 5px; border-radius: 7px; font-size: 12px; font-weight: 600; line-height: 1; flex: none; color: #a39d92; border: 1.5px dashed #b9b4aa; background: transparent; }
 button.pts.on { background: var(--soft); border: 1.5px solid var(--accent); color: var(--accent); }
 button.pts.ki { border-style: solid; color: var(--accent); }
@@ -3866,7 +3870,7 @@ async function scanUrl(name) {
   return { url };
 }
 /* Scannen: überall die Kamera als Symbol, daneben das Bild-Symbol zum Ablegen einer Datei (Wunsch der Lehrkraft, 16.12.2026) */
-function scanBtn(onclick) { const b = iconBtn('camera', 'Scannen', onclick); b.classList.add('primary'); return b; }
+function scanBtn(onclick) { return iconBtn('camera', 'Scannen', onclick); }
 async function scanDialog(cls, tab, st, col, onChange) {
   const box = h('div', {}), busy = h('span', { class: 'hint' }), urls = [], imgs = {};
   const draw = () => {
@@ -3913,7 +3917,7 @@ async function scanDialog(cls, tab, st, col, onChange) {
   };
   draw();
   await dlg(st.name, h('div', {},
-    h('p', { class: 'hint' }, cls.name + ' · ' + tab.name + ' · ' + col.name + (auth ? '' : ' – nicht bei OneDrive angemeldet: Die Scans liegen vorerst nur auf diesem Gerät.')),
+    h('p', { class: 'hint', style: 'text-align:center' }, cls.name + ' · ' + tab.name + ' · ' + col.name + (auth ? '' : ' – nicht bei OneDrive angemeldet: Die Scans liegen vorerst nur auf diesem Gerät.')),
     h('div', { class: 'scantools' }, scanBtn(async () => { await docScanner(cls, tab, col, st.id); draw(); onChange(); render(); }),
       iconBtn('image', 'Datei oder PDF auswählen', () => pick(false)), busy),
     box), [{ label: 'Schließen', value: null }]);
