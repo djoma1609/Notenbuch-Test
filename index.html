@@ -572,6 +572,12 @@ dialog.exfulldlg::backdrop { background: var(--panel); }
 .mkbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .mkbtns button { flex: 1 1 200px; }
 .exrow[hidden], .mkbtns[hidden] { display: none; }
+/* Handy: Halbjahre und alle Symbole passen in eine Zeile, die Symbole ohne Rand wie im edlen Aussehen */
+@media (max-width: 480px) {
+  html:not(.edel) .bar { gap: 8px 0; }
+  html:not(.edel) .bar > .iconbtn:not(.on) { border-color: transparent; background: transparent; box-shadow: none; }
+  html:not(.edel) .bar .seg button { padding-left: 8px; padding-right: 8px; }
+}
 /* Ohne Korrifix: grau, beim Antippen kommt ein kurzer Hinweis (Wunsch der Lehrkraft, 17.12.2026) */
 button.kfzu, label.kfzu { opacity: .42; box-shadow: none; filter: grayscale(1); }
 button.mkgo { display: block; width: 100%; margin: 2px 0 14px; }
@@ -1304,8 +1310,8 @@ function render() {
   if (!tab) renderStudents(panel, cls);
   else if (tab.type === 'grades') renderGrades(panel, cls, tab);
   else renderList(panel, cls, tab);
-  // Edles Aussehen: das „+“ schwebt nicht über der Tabelle, sondern steht ruhig bei den anderen Symbolen
-  const corner = EDEL && panel.querySelector('.tablewrap > .iconbtn.corner');
+  // Das „+“ schwebt nicht über der Tabelle, sondern steht bei den anderen Symbolen (mit und ohne Korrifix, Wunsch der Lehrkraft, 17.12.2026)
+  const corner = panel.querySelector('.tablewrap > .iconbtn.corner');
   if (corner) {
     corner.classList.remove('corner');
     let bar = panel.querySelector(':scope > .bar');
@@ -1991,11 +1997,10 @@ async function kiCheck(key) {
   } catch (e) { return true; } finally { clearTimeout(timer); }
 }
 /* Edles Aussehen mit „mit Korrifix“ unter dem Namen, sobald Korrifix freigeschaltet ist.
-   Testseite: ?edel=1 zeigt es auch ohne Code (bis der Reiter geschlossen wird), ?edel=0 wieder aus. */
+   Testseite: ?edel=1 zeigt es auch ohne Code, ?edel=0 die Ansicht ohne Korrifix – nur unter genau dieser Adresse. */
 const EDEL_VIEW = (() => {
   if (!IS_TEST) return '';
-  const q = new URLSearchParams(location.search).get('edel');
-  try { if (q) sessionStorage.setItem('edel', q); return q || sessionStorage.getItem('edel') || ''; } catch (e) { return q || ''; }
+  return new URLSearchParams(location.search).get('edel') || '';
 })();
 let EDEL = false;
 function applyEdel() {   // gibt zurück, ob sich etwas geändert hat
@@ -2927,7 +2932,7 @@ function renderGrades(panel, cls, tab) {
     if (tab.columns.length && cls.students.length) { panel.append(quickPanel(cls, tab)); Promise.resolve().then(quickMark); } else quickClose();
   }
   if (!cls.students.length) { panel.append(h('div', { class: 'empty' }, 'Zuerst im Reiter „Schüler“ Namen anlegen oder importieren.')); return; }
-  if (view !== 'J' && !cols.length) panel.append(h('p', { class: 'hint' }, 'Im ' + view + '. Halbjahr gibt es noch keine Leistung. Mit dem „+“ rechts eine Spalte anlegen (z. B. Klassenarbeit 1). Noten als 1–6 eingeben, optional mit + oder − (z. B. 2+).'));
+  if (view !== 'J' && !cols.length) panel.append(h('p', { class: 'hint' }, 'Im ' + view + '. Halbjahr gibt es noch keine Leistung. Mit dem „+“ oben eine Spalte anlegen (z. B. Klassenarbeit 1). Noten als 1–6 eingeben, optional mit + oder − (z. B. 2+).'));
 
   const footCells = {};
   const defFoot = defs.map(() => h('td', {}));
@@ -3158,7 +3163,7 @@ function exportCsv(cls, tab, view) {
 /* ---------- Listen (Rückläufer, Notizen) ---------- */
 function renderList(panel, cls, tab) {
   if (!cls.students.length) { panel.append(h('div', { class: 'empty' }, 'Zuerst im Reiter „Schüler“ Namen anlegen oder importieren.')); return; }
-  if (!tab.columns.length) panel.append(h('p', { class: 'hint' }, 'Mit dem „+“ an der Tabellenecke z. B. einen Zettel zum Abhaken oder eine Notizspalte anlegen.'));
+  if (!tab.columns.length) panel.append(h('p', { class: 'hint' }, 'Mit dem „+“ oben z. B. einen Zettel zum Abhaken oder eine Notizspalte anlegen.'));
 
   const foot = {};
   const refreshFoot = () => {
