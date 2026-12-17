@@ -1915,9 +1915,9 @@ const kiStore = v => { try { localStorage.setItem(KI_KEY, JSON.stringify(v)); } 
    Nebensachen sind ausgeblendet. Schon korrigierte Arbeiten bleiben immer les- und bearbeitbar. */
 const kiFree = () => EDEL_VIEW === '1' || (EDEL_VIEW !== '0' && !!kiCode());
 const KF_TEXT = {
-  korrektur: ['Korrektur', 'Korrifix liest die gescannten Arbeiten und schlägt Punkte, Haken und Note vor. Übernommen wird nur, was du bestätigst.'],
-  korrigieren: ['Leistung korrigieren', 'Korrifix macht aus deiner Musterlösung den Erwartungshorizont, liest die gescannten Arbeiten und schlägt Punkte und Note vor.'],
-  erstellen: ['Leistung erstellen', 'Korrifix entwirft die Arbeit samt Erwartungshorizont, passend zu Klasse, Thema und Lehrplan.']
+  korrektur: ['Korrektur', 'Korrifix korrigiert die gescannten Leistungen, zeigt die Fehler auf und schlägt die Punkte und die Note vor. Übernommen wird nur, was du bestätigst.'],
+  korrigieren: ['Leistung korrigieren', 'Korrifix korrigiert die gescannten Leistungen, zeigt die Fehler auf und schlägt die Punkte und die Note vor.'],
+  erstellen: ['Leistung erstellen', 'Korrifix entwirft die Leistung und erstellt den Erwartungshorizont, passend zur Klasse, zum Thema und zu deinen Vorgaben.']
 };
 const kfZu = b => { b.classList.add('kfzu'); return b; };
 async function kfInfo(was) {   // true = danach freigeschaltet
