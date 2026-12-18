@@ -4706,6 +4706,17 @@ function handWidth(text, size, seed) {
 /* x so verschieben, dass ein Text der Breite w ganz auf der Seite bleibt (kleiner Rand). */
 const fitX = (x, w, W) => Math.max(W * 0.01, Math.min(x, W * 0.99 - w));
 /* Text einer Anmerkung: ✓ zeichnet sich selbst, ? / f / ff mit Bemerkung; eine fehlende Aufgabe heißt „4c fehlt“ (ohne f, Wunsch der Lehrkraft, 08.12.2026). */
+/* Nichts eingetragen (Wunsch der Lehrkraft, 19.12.2026): schräger Strich über das leere Feld. (x, y) = unten links, w/h = Größe des Feldes
+   als Anteil der Seite. Ist das Feld nicht bekannt, steht dort „keine Antwort vorliegend“. t bleibt 'f', damit ältere Fassungen den Text zeigen. */
+const NO_ANSWER = 'keine Antwort vorliegend';
+const isLine = e => !!(e.miss && e.w && e.h);
+/* q = Stelle mit Seite (pg), o = Feld { x, y (oben links), w, h } */
+function emptyMark(q, o) {
+  const n = v => Number.isFinite(+v) ? +v : 0, x = Math.max(0.02, Math.min(0.95, n(o.x))), y = Math.max(0.02, Math.min(0.95, n(o.y)));
+  const w = Math.min(n(o.w), 0.97 - x), hh = Math.min(n(o.h), 0.97 - y), m = { pg: q.pg, x, y, t: 'f', c: NO_ANSWER, miss: true };
+  if (w < 0.015 || hh < 0.008) return m;
+  return Object.assign(m, { y: +(y + hh).toFixed(4), w: +w.toFixed(4), h: +hh.toFixed(4) });
+}
 const markLabel = e => e.t === 'q' ? '?' : e.miss && e.c ? e.c : (e.t === 'f' || e.t === 'ff') ? e.t + (e.c ? '  ' + e.c : '') : '';
 function examStamp(cv, ex, d, pageKey, grade) {
   const ctx = cv.getContext('2d'), size = Math.max(28, cv.height * 0.03);
@@ -4714,6 +4725,11 @@ function examStamp(cv, ex, d, pageKey, grade) {
   const g = (S.settings.hand || {}).g || {}, hide = d.hide || {};   // ausgeblendete Anmerkungen bleiben gespeichert
   (hide.m ? [] : d.m || []).forEach((e, i) => {
     if (e.pg !== pageKey) return;
+    if (isLine(e)) {
+      const x0 = e.x * cv.width, y0 = e.y * cv.height, x1 = (e.x + e.w) * cv.width, y1 = (e.y - e.h) * cv.height, b = Math.hypot(x1 - x0, y1 - y0) * 0.012;
+      ctx.save(); ctx.strokeStyle = HAND_INK; ctx.lineWidth = Math.max(2.5, size * 0.06); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo((x0 + x1) / 2 - b, (y0 + y1) / 2 - b, x1, y1); ctx.stroke(); ctx.restore(); return;
+    }
     const s = size * 0.95 * (e.z || 1), y = e.y * cv.height;
     // Die kurzen Striche an der Fehlerstelle (sx, sy) zeichnen wir nicht mehr: ohne Bezug wirkten sie wie
     // zufällige Schrägstriche und ließen sich nicht löschen (Wunsch der Lehrkraft, 08.12.2026). Das f steht jetzt direkt neben der Antwort.
@@ -4779,7 +4795,7 @@ const EXAM_SYSTEM = `Du hilfst einer Lehrkraft beim Korrigieren einer schriftlic
 - Lies die Handschrift sorgfältig, auch Durchgestrichenes und Randnotizen. Bewerte jede Aufgabe nach dem gedruckten Arbeitsauftrag und dem Erwartungshorizont. Punkte in halben Schritten (keine Viertelpunkte – die vergibt nur die Lehrkraft), nie mehr als die Höchstpunkte.
 - Rechenaufgaben: Zwischenschritte zählen. Gib Teilpunkte für jeden richtigen Schritt, auch wenn das Endergebnis falsch ist. Folgefehler: Wer mit einem falschen Zwischenergebnis richtig weiterrechnet, verliert nur beim ersten Fehler Punkte. Stehen im Erwartungshorizont Punkte je Schritt, halte dich genau daran.
 - Begründung je Aufgabe: ein kurzer Satz auf Deutsch – was richtig ist, was fehlt oder falsch ist. Fehlt die Aufgabe, schreib das.
-- Fehlt eine Aufgabe oder Teilaufgabe ganz (nichts hingeschrieben): 0 Punkte, genau EINE Markierung t = "f" mit „richtig“ = "Aufgabe fehlt" dort, wo die Antwort hätte stehen müssen (im Antwortfeld bzw. Kästchenbereich dieser Teilaufgabe), nie auf gedrucktem Text – keine Lösungen hinschreiben, keine weiteren Markierungen dazu.
+- Nichts eingetragen (Aufgabe, Teilaufgabe oder Lücke leer): 0 Punkte dafür und KEINE Markierung in „markierungen“ (kein f, kein ?), auch keine Lösung hinschreiben. Stattdessen genau EIN Eintrag in „leer“: das leere Antwortfeld mit x, y = obere linke Ecke, w = Breite, h = Höhe (Antwortlinien, Kästchenbereich oder freie Fläche dieser Teilaufgabe), ohne gedruckten Text, ohne Schrift des Schülers und ohne die Spalte der Punktzahlen (x + w höchstens 0,8). Die Lehrkraft sieht dort einen schrägen Strich. Ist nichts leer, bleibt „leer“ eine leere Liste.
 - Punkte und Markierungen müssen zusammenpassen, prüfe das am Ende für jede Teilaufgabe einzeln: nur Haken und alle Vorgaben erfüllt → volle Punkte; falsches Endergebnis → nie volle Punkte, aber Teilpunkte für richtige Schritte; Teilaufgabe fehlt → 0 Punkte. Ordne jeden Fehler der Teilaufgabe zu, in der er passiert ist (z. B. falsche Gesamtzahl in a), auch wenn b) damit richtig weiterrechnet → b) ist Folgefehler und bekommt volle Punkte für den richtigen Weg). Verlangt der Auftrag einen Antwortsatz, fehlt er → ein eigenes f.
 - „unsicher“ = true, wenn du eine Stelle nicht sicher lesen konntest oder die Bewertung zweifelhaft ist.
 - Ort je Aufgabe (Punktzahl): seite (1, 2, …), y = Höhe der gedruckten Zeile dieser Teilaufgabe („a) …“, „b) …“; bei Lücken die Zeile der Lücke; steht die Teilaufgabe nicht einzeln gedruckt, die Zeile, auf der ihre Lösung beginnt), 0 = oben, 1 = unten; x = 0,84 am rechten Rand (so dass z. B. „2,5/2,5“ noch ganz aufs Blatt passt). Alle Punktzahlen einer Seite stehen so untereinander am rechten Rand, jede auf Höhe ihrer Teilaufgabe, nie auf Schrift. Ort der Summe: freie Stelle unter der letzten Lösung.
@@ -4787,20 +4803,22 @@ const EXAM_SYSTEM = `Du hilfst einer Lehrkraft beim Korrigieren einer schriftlic
 - Arbeitsauftrag wörtlich prüfen: Lies zu jeder Teilaufgabe (a, b, c …) den gedruckten Auftrag Wort für Wort und prüfe jede Vorgabe einzeln: geforderte Werkzeuge (z. B. „mit dem Zirkel“, „mit dem Lineal“ – freihand gezeichnete Kreise oder krumme Linien erfüllen das nicht), geforderte Bezeichnungen und Beschriftungen genau wie verlangt (z. B. „r“ statt des Wortes „Radius“, „M“ statt „Mittelpunkt“; ein Radius ist eine Strecke vom Mittelpunkt zur Kreislinie), geforderte Maße und Einheiten, geforderter Rechenweg („schriftlich“, „Rechnung aufschreiben“) und Darstellungsform. Jede nicht oder anders erfüllte Vorgabe kostet Punkte, bekommt ein eigenes „f“ an der Stelle und wird in der Begründung genannt. Nicht Verlangtes bringt keine Punkte.
 - Inhaltlich wohlwollend: Sinngemäß richtige Erklärungen in einfachen Worten bekommen volle Punkte, richtige Ansätze mit unklarer Begründung halbe. Kleine Schreib- oder Formfehler bei sonst erfüllter Vorgabe kosten höchstens 0,25 – eine nicht erfüllte Vorgabe des Auftrags ist aber kein kleiner Formfehler. Volle Punkte nur, wenn wirklich alle Vorgaben erfüllt sind.
 - Bewerte alle Aufgaben aus dem Erwartungshorizont. Stehen auf dem Blatt weitere Aufgaben, markiere sie trotzdem mit Haken und f.
-- Haken und f („markierungen“): für JEDE einzelne Teilantwort (jede Lücke, jede Zeile, jeder Rechenschritt, jede Vorgabe einer Zeichnung) ein Eintrag; jede Teilaufgabe bekommt mindestens einen. t = "r" richtig (Haken), "f" falsch, fehlend oder Vorgabe nicht erfüllt, "ff" Folgefehler (mit falschem Zwischenergebnis richtig weitergerechnet), "q" nur wenn die Stelle unleserlich oder eine Erklärung bloß ungenau ist. Wo Punkte abgezogen werden, steht mindestens ein "f" (oder "ff"/"q"). Bei "f" in „richtig“ kurz die richtige Antwort oder was fehlt (höchstens etwa 30 Zeichen, z. B. "doppelt", "mit dem Zirkel zeichnen"), bei "ff" am ersten Fehler der Kette die richtige Antwort, sonst „richtig“ leer. x/y = linker Anfang des Eintrags auf seiner Grundlinie, direkt RECHTS neben der Teilantwort auf derselben Zeile (Haken direkt hinter dem Ergebnis, „f“ mit der richtigen Lösung direkt hinter der falschen Antwort, etwa eine halbe Kästchenbreite Abstand). Nur wenn rechts daneben Schrift steht, direkt darunter in die nächste freie Zeile unter dieselbe Antwort. Nie weit weg von der Antwort, nie auf Schrift des Schülers, nie auf gedrucktem Text, nie über einem anderen Eintrag, ganz innerhalb der Seite und nicht in der Spalte der Punktzahlen am rechten Rand (x + Länge bleibt unter 0,8). „aufgabe“ = die Aufgabe, zu der die Markierung gehört (z. B. "A3"). stelle_x und stelle_y immer -1.
+- Haken und f („markierungen“): für JEDE einzelne Teilantwort (jede Lücke, jede Zeile, jeder Rechenschritt, jede Vorgabe einer Zeichnung) ein Eintrag; jede bearbeitete Teilaufgabe bekommt mindestens einen. t = "r" richtig (Haken), "f" falsch, in einer begonnenen Antwort fehlend oder Vorgabe nicht erfüllt, "ff" Folgefehler (mit falschem Zwischenergebnis richtig weitergerechnet), "q" nur wenn die Stelle unleserlich oder eine Erklärung bloß ungenau ist. Wo Punkte abgezogen werden, steht mindestens ein "f" (oder "ff"/"q"), außer es fehlen nur leere Felder aus „leer“. Bei "f" in „richtig“ kurz die richtige Antwort oder was fehlt (höchstens etwa 30 Zeichen, z. B. "doppelt", "mit dem Zirkel zeichnen"), bei "ff" am ersten Fehler der Kette die richtige Antwort, sonst „richtig“ leer. x/y = linker Anfang des Eintrags auf seiner Grundlinie, direkt RECHTS neben der Teilantwort auf derselben Zeile (Haken direkt hinter dem Ergebnis, „f“ mit der richtigen Lösung direkt hinter der falschen Antwort, etwa eine halbe Kästchenbreite Abstand). Nur wenn rechts daneben Schrift steht, direkt darunter in die nächste freie Zeile unter dieselbe Antwort. Nie weit weg von der Antwort, nie auf Schrift des Schülers, nie auf gedrucktem Text, nie über einem anderen Eintrag, ganz innerhalb der Seite und nicht in der Spalte der Punktzahlen am rechten Rand (x + Länge bleibt unter 0,8). „aufgabe“ = die Aufgabe, zu der die Markierung gehört (z. B. "A3"). stelle_x und stelle_y immer -1.
 - Rechtschreibung: jedes sicher falsch geschriebene Wort der Schülerantworten (nicht den gedruckten Text) mit x = linker Anfang des Wortes, y = Grundlinie, w = Breite des Wortes, h = Höhe der Kleinbuchstaben samt Oberlängen, „falsch“ wie geschrieben, „richtig“ als ganzes Wort. Auch Groß-/Kleinschreibung, fehlende Buchstaben, ss/ß, Getrennt-/Zusammenschreibung. Unleserliche Wörter weglassen. Jedes falsche Wort genau einmal eintragen. Rechtschreibung ändert die Punkte nicht, außer der Erwartungshorizont sagt es.
 - Differenzierte Arbeit (wenn Stufen genannt sind): je Aufgabe erkennen, welche Stufe bearbeitet wurde, und in „stufe“ die Nummer ab 0 (leichteste) angeben, sonst -1. Punkte höchstens bis zur Höchstzahl dieser Stufe; sind mehrere bearbeitet, die bessere werten und das in der Begründung sagen.
 - Alle Orte als Anteil der aufrechten Seite (0 bis 1), seite = Seite der Schülerarbeit ab 1. Lies die Stellen genau am Bild ab.
 - Du machst nur Vorschläge; die Lehrkraft prüft und entscheidet.`;
 const EXAM_PLACE = { type: 'object', additionalProperties: false, required: ['seite', 'x', 'y'], properties: { seite: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' } } };
 const EXAM_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['aufgaben', 'summe_ort', 'rueckmeldung', 'markierungen', 'rechtschreibung'],
+  type: 'object', additionalProperties: false, required: ['aufgaben', 'summe_ort', 'rueckmeldung', 'markierungen', 'leer', 'rechtschreibung'],
   properties: {
     aufgaben: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['aufgabe', 'punkte', 'begruendung', 'unsicher', 'ort', 'stufe'],
       properties: { aufgabe: { type: 'string' }, punkte: { type: 'number' }, begruendung: { type: 'string' }, unsicher: { type: 'boolean' }, ort: EXAM_PLACE, stufe: { type: 'integer' } } } },
     summe_ort: EXAM_PLACE, rueckmeldung: { type: 'string' },
     markierungen: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['seite', 'x', 'y', 't', 'richtig', 'stelle_x', 'stelle_y', 'aufgabe'],
       properties: { aufgabe: { type: 'string' }, seite: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' }, t: { type: 'string', enum: ['r', 'f', 'ff', 'q'] }, richtig: { type: 'string' }, stelle_x: { type: 'number' }, stelle_y: { type: 'number' } } } },
+    leer: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['aufgabe', 'seite', 'x', 'y', 'w', 'h'],
+      properties: { aufgabe: { type: 'string' }, seite: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } } } },
     rechtschreibung: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['seite', 'x', 'y', 'w', 'h', 'falsch', 'richtig'],
       properties: { seite: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' }, falsch: { type: 'string' }, richtig: { type: 'string' } } } }
   }
@@ -5146,10 +5164,14 @@ function examFromKI(ex, pages, obj, inks) {
   k.m = (obj.markierungen || []).map(e => { const q = place(e); if (!q) return null;
     const t = ['f', 'ff', 'q'].includes(e.t) ? e.t : 'r', id = taskOf(e.aufgabe);
     if (id) (own[id] = own[id] || []).push({ t, c: String(e.richtig || '') });
-    // „Aufgabe fehlt“ → „4c fehlt“ bzw. „Aufgabe c fehlt“, ohne f davor (Wunsch der Lehrkraft, 08.12.2026)
-    const tk = id && ex.tasks.find(x => x.id === id), nm = tk && String(tk.name || '').replace(/^\s*aufgabe\s*/i, '').trim();
-    if (nm && t === 'f' && /aufgabe fehlt/i.test(e.richtig || '')) return { pg: q.pg, x: q.x, y: q.y, t, c: (/^\d/.test(nm) ? nm : 'Aufgabe ' + nm) + ' fehlt', miss: true };
+    if (t === 'f' && /aufgabe fehlt/i.test(e.richtig || '')) return emptyMark(q, { x: q.x, y: q.y });   // ohne Feld: nur der Hinweis
     return Object.assign({ pg: q.pg, x: q.x, y: q.y, t }, e.richtig ? { c: String(e.richtig).slice(0, 60) } : {}); }).filter(Boolean);
+  // Leere Felder: schräger Strich; zählt beim Abgleich mit den Punkten wie eine fehlende Aufgabe
+  for (const e of obj.leer || []) {
+    const q = place(e); if (!q) continue;
+    const id = taskOf(e.aufgabe); if (id) (own[id] = own[id] || []).push({ t: 'f', c: 'Aufgabe fehlt' });
+    k.m.push(emptyMark(q, e));
+  }
   // Gleiche Berichtigung doppelt (gleiches Wort, gleiche Seite): nur die erste behalten.
   // Korrifix nennt die Grundlinie meist etwas zu hoch, der Strich ging dann durchs Wort (Testlauf 08.12.2026): ein Drittel Worthöhe tiefer.
   const seenR = new Set();
@@ -5201,6 +5223,7 @@ function examTidy(ex, k, inks) {
   /* Haken und f: Korrifix trifft die Stelle rechts neben der Antwort meist gut (Testlauf 08.12.2026). Darum nur nach rechts
      ausweichen, nie zurück auf die Schülerschrift; ist eine Bemerkung zu lang für die Zeile, wird sie kleiner geschrieben (z). */
   const putMark = (e, w, up, dn) => {
+    if (isLine(e)) return;   // der Strich gehört genau über sein Feld
     const ink = inks && inks[e.pg];
     // „4c fehlt“: eine freie Stelle in der Nähe suchen (meist das leere Antwortfeld)
     if (e.miss && ink) {
@@ -5346,7 +5369,7 @@ function examDialog(cls, tab, st, col) {
   // Haken und f: kommen mit dem Vorschlag, lassen sich übernehmen oder wieder entfernen.
   const markBox = h('div', { class: 'exspell' });
   const drawMarks = () => {
-    const km = (k && k.m) || [], cnt = l => { const n = t => l.filter(e => e.t === t).length; return n('r') + ' ✓, ' + n('f') + ' f' + (n('ff') ? ', ' + n('ff') + ' ff' : '') + (n('q') ? ', ' + n('q') + ' ?' : ''); };
+    const km = (k && k.m) || [], cnt = l => { const n = t => l.filter(e => e.t === t && !e.miss).length, leer = l.filter(e => e.miss).length; return n('r') + ' ✓, ' + n('f') + ' f' + (n('ff') ? ', ' + n('ff') + ' ff' : '') + (n('q') ? ', ' + n('q') + ' ?' : '') + (leer ? ', ' + leer + ' leer' : ''); };
     const addBtn = (t, lab) => h('button', { type: 'button', class: 'expin on' + (placing === 'm:' + t ? ' active' : ''), title: 'Selbst setzen: ' + lab,
       onclick: () => { placing = placing === 'm:' + t ? null : 'm:' + t; drawTasks(); drawMarks(); } }, '+ ' + lab);
     const adds = pages.length ? [h('div', { class: 'exrow' }, h('span', { class: 'hint grow' }, 'Selbst setzen:'), addBtn('r', '✓'), addBtn('f', 'f'), addBtn('q', '?'))] : [];
@@ -5449,6 +5472,14 @@ function examDialog(cls, tab, st, col) {
       edit: async () => { const v = await askText('Berichtigung', 'Richtige Schreibweise (wird darübergeschrieben)', e.c, 'Übernehmen'); if (v == null) return; e.c = v.trim(); e.edit = true; },
       del: () => { d.r = d.r.filter(x => x !== e); if (fromK(e.id)) d.rx.push(e.id); } }); } });
     if (!hd.m) d.m.forEach((e, i) => { if (e.pg === pk) {
+      if (isLine(e)) {
+        out.push({ ref: e, x: e.x, y: e.y - e.h, w: e.w, h: e.h,
+          scale: f => { const g = Math.max(0.02 / e.w, Math.min(f, (0.99 - e.x) / e.w, (e.y - 0.005) / e.h)); e.w = +(e.w * g).toFixed(4); e.h = +(e.h * g).toFixed(4); },
+          move: (dx, dy) => { e.x += dx; e.y += dy; },
+          edit: () => { delete e.miss; delete e.c; delete e.w; delete e.h; },   // Strich → f
+          del: () => { d.m = d.m.filter(x => x !== e); } });
+        return;
+      }
       const z = e.z || 1, s = size * 0.95 * z, label = markLabel(e);
       const wpx = Math.max(s * 0.7, label ? handWidth(label, s, 70 + i) : s * 0.6), x = fx(e.x, wpx);
       out.push({ ref: e, x: x - hw * 0.15 * z, y: e.y - sf * 0.95 * z, w: wpx / W + hw * 0.3 * z, h: sf * 1.2 * z, scale: zoomer(e),
@@ -7414,7 +7445,8 @@ async function importCorrection(j, progress) {
       for (const t of col.exam.tasks) { const v = (s.k.p || {})[t.id]; if (v != null) k.p[t.id] = Math.max(0, Math.min(examTaskMax(col.exam, t, k.lv ? k.lv[t.id] : null), Math.round(+v * 4) / 4)); }
       for (const [id, o] of Object.entries(s.k.pos || {})) { const q = place(o); if (q) k.pos[id] = q; }
       // Haken / f / ff je Teilantwort: { seite, x, y, t: 'r' (richtig) | 'f' (falsch) | 'ff' (Folgefehler), richtig?: Text daneben }
-      k.m = (s.k.m || []).map(e => { const q = place(e); return q && Object.assign({ pg: q.pg, x: q.x, y: q.y, t: ['f', 'ff', 'q'].includes(e.t) ? e.t : 'r' }, e.richtig ? { c: String(e.richtig) } : {}); }).filter(Boolean);
+      // oder t: 'leer' = nichts eingetragen, Feld mit { x, y (oben links), w, h } → schräger Strich
+      k.m = (s.k.m || []).map(e => { const q = place(e); if (q && e.t === 'leer') return emptyMark(q, e); return q && Object.assign({ pg: q.pg, x: q.x, y: q.y, t: ['f', 'ff', 'q'].includes(e.t) ? e.t : 'r' }, e.richtig ? { c: String(e.richtig) } : {}); }).filter(Boolean);
       // Rechtschreibfehler: { seite, x, y (Anfang des Wortes auf der Grundlinie), w, h, falsch, richtig }
       k.r = (s.k.r || []).map(e => { const q = place(e); return q && { id: uid(), pg: q.pg, x: q.x, y: q.y,
         w: Math.max(0.01, Math.min(0.9, +e.w || 0.12)), h: Math.max(0.005, Math.min(0.1, +e.h || 0.02)), f: String(e.falsch || ''), c: String(e.richtig || '') }; }).filter(Boolean);
