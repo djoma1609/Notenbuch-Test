@@ -5050,6 +5050,49 @@ async function examCall(system, schema, content, key) {
   }
   try { return JSON.parse((msg.content || []).find(b => b.type === 'text').text); } catch (e) { throw new Error('Die Antwort von Korrifix war unvollständig. Bitte noch einmal.'); }
 }
+/* Abgleich am Schluss (Wunsch der Lehrkraft, 19.12.2026): Jede Arbeit wird einzeln korrigiert; danach sieht Korrifix einmal
+   Punkte und Begründungen aller Arbeiten nebeneinander (ohne Namen, ohne Blätter) und gleicht Ungleiches an.
+   Geänderte Aufgaben werden gelb markiert und die alten Werte in die Begründung geschrieben – nichts ändert sich unbemerkt. */
+const EXAM_ALIGN_SYSTEM = `Du bekommst den Erwartungshorizont einer Klausur und zu mehreren einzeln korrigierten Arbeiten (S1, S2 …) je Aufgabe die Punkte (hart, mittel, weich) mit Begründung. Die Blätter siehst du nicht.
+Gleiche NUR Ungleichbehandlungen aus: dieselbe Leistung laut Begründung bekommt in allen Arbeiten dieselben Punkte, und die Punkte müssen zum Erwartungshorizont passen.
+- Es zählt nur, was die gestellte Frage beantwortet, auch bei „weich“.
+- Immer hart ≤ mittel ≤ weich ≤ Höchstpunkte, in halben Punkten.
+- Ändere nichts auf Verdacht. Geht aus den Begründungen kein klarer Widerspruch hervor, lass die Werte stehen.
+- „grund“: ein kurzer Satz auf Deutsch, mit welcher anderen Arbeit oder welcher Vorgabe verglichen wurde.
+- Gib nur die geänderten Aufgaben zurück; gibt es keine, eine leere Liste.`;
+const EXAM_ALIGN_SCHEMA = { type: 'object', additionalProperties: false, required: ['aenderungen'],
+  properties: { aenderungen: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['arbeit', 'aufgabe', 'hart', 'mittel', 'weich', 'grund'],
+    properties: { arbeit: { type: 'string' }, aufgabe: { type: 'string' }, hart: { type: 'number' }, mittel: { type: 'number' }, weich: { type: 'number' }, grund: { type: 'string' } } } } } };
+async function examAlignRun(col, recs, via, key) {   // Vergleichslauf: gleicher Weg wie die Arbeiten
+  try { kiVia = via === 'server' ? 'proxy' : 'direct'; return await examAlign(col, recs.map(r => ({ kz: r.kuerzel, k: r.k })), key); }
+  finally { kiVia = null; }
+}
+/* list: [{ kz, k }]. Ändert die übergebenen k und gibt die Änderungen zurück. */
+async function examAlign(col, list, key) {
+  const ex = col.exam, use = list.filter(x => x.k && x.k.l);
+  if (use.length < 2) return [];
+  const text = 'Erwartungshorizont:\n' + ex.tasks.map((t, i) => 'A' + (i + 1) + ' „' + t.name + '“ (höchstens ' + fmtP(t.max) + ' Punkte):\n' + (t.exp || '(keine Angabe)')).join('\n\n') +
+    '\n\n' + use.map(x => 'Arbeit ' + x.kz + ':\n' + ex.tasks.map((t, i) => x.k.l[t.id] ? 'A' + (i + 1) + ': ' + x.k.l[t.id].join(' / ') +
+      (x.k.lx && x.k.lx[t.id] && x.k.lx[t.id] !== t.max ? ' (von ' + x.k.lx[t.id] + ')' : '') + ' – ' + ((x.k.w || {})[t.id] || '') : null).filter(Boolean).join('\n')).join('\n\n');
+  const raw = await examCall(EXAM_ALIGN_SYSTEM, EXAM_ALIGN_SCHEMA, [{ type: 'text', text }], key);
+  const done = [];
+  for (const a of raw.aenderungen || []) {
+    const x = use.find(u => u.kz === String(a.arbeit).trim().toUpperCase()), m = /^\s*A?\s*(\d+)\s*$/i.exec(String(a.aufgabe));
+    const t = (m && ex.tasks[+m[1] - 1]) || ex.tasks.find(t => t.name === String(a.aufgabe).trim());
+    if (!x || !t || !x.k.l[t.id]) continue;
+    const max = (x.k.lx && x.k.lx[t.id]) || t.max, half = v => Math.max(0, Math.min(max, Math.round((+v || 0) * 2) / 2));
+    const old = x.k.l[t.id], nu = [half(a.hart)];
+    nu[1] = Math.max(nu[0], half(a.mittel)); nu[2] = Math.max(nu[1], half(a.weich));
+    if (nu.every((v, n) => v === old[n])) continue;
+    const grund = String(a.grund || '').trim();
+    x.k.l[t.id] = nu;
+    (x.k.w = x.k.w || {})[t.id] = 'Abgleich (vorher hart ' + fmtP(old[0]) + ' · mittel ' + fmtP(old[1]) + ' · weich ' + fmtP(old[2]) + '): ' + grund + ' – ' + (x.k.w[t.id] || '');
+    (x.k.u = x.k.u || {})[t.id] = true;
+    Object.assign(x.k, examLevelK(col, x.k));
+    done.push({ arbeit: x.kz, aufgabe: t.name, vorher: old, nachher: nu, grund });
+  }
+  return done;
+}
 /* Schickt Erwartungshorizont, Musterlösung und Seiten an die KI – ohne Namen, die Arbeit heißt nur S1, S2 … */
 async function examAskKI(cls, tab, st, col, pages, key) {
   const ex = col.exam, kz = 'S' + (cls.students.indexOf(st) + 1), sol = ex.sol || [], LVs = examLevels(ex);
@@ -7451,7 +7494,25 @@ async function kiGo() {
       } finally { document.removeEventListener('visibilitychange', mark); }
       kiKeep(); kiDraw();
     }
-  } finally { kiOn = false; kiStop = false; kiAwake(false); kiKeep(); kiDraw(); }
+    const f = kiFind();
+    if (f && !kiStop && !f.open.length && !kiJob.abgl) {
+      kiJob.abgl = 'Abgleich am Schluss läuft …'; kiDraw();
+      try {
+        const list = f.cls.students.map((st, i) => {
+          const c = getCell(f.tab, st.id, f.col.id + ':k');
+          return c && c.v && !getCell(f.tab, st.id, f.col.id + ':p') ? { kz: 'S' + (i + 1), sid: st.id, k: examCopy(c.v) } : null;
+        }).filter(Boolean);
+        const done = await examAlign(f.col, list, (kiConf().key || '').trim()), g = kiFind();
+        if (g) {
+          for (const x of list) if (done.some(d => d.arbeit === x.kz) && !getCell(g.tab, x.sid, g.col.id + ':p')) setCell(g.tab, x.sid, g.col.id + ':k', x.k);
+          save(); render();
+        }
+        if (kiJob) kiJob.abgl = done.length ? 'Abgleich: ' + done.length + (done.length === 1 ? ' Wert angepasst' : ' Werte angepasst') + ', gelb markiert' : 'Abgleich: nichts zu ändern';
+      } catch (e) { if (kiJob) kiJob.abgl = 'Abgleich nicht geklappt: ' + e.message; }
+      kiKeep(); kiDraw();
+    }
+  } finally { kiOn = false;
+ kiStop = false; kiAwake(false); kiKeep(); kiDraw(); }
 }
 function kiDraw() {
   let bar = document.getElementById('kibar');
@@ -7461,7 +7522,7 @@ function kiDraw() {
     const n = f.list.length, ok = n - f.open.length, done = !f.open.length, bad = Object.values(kiJob.bad || {});
     const avg = kiTimes.length ? kiTimes.reduce((a, b) => a + b, 0) / kiTimes.length : 60000, min = Math.max(1, Math.round(f.open.length * avg / 60000));
     const title = done ? (n === 1 ? 'Die Arbeit ist geprüft' : 'Alle ' + n + ' Arbeiten geprüft') : (kiOn ? 'Korrifix prüft ' + f.col.name : 'Unterbrochen') + ' · ' + ok + ' von ' + n + ' fertig';
-    const sub = done ? 'Vorschläge bitte noch ansehen' : kiOn ? (kiStop ? 'Wird nach dieser Arbeit angehalten …' : 'noch etwa ' + min + (min === 1 ? ' Minute' : ' Minuten')) :
+    const sub = done ? (kiJob.abgl ? kiJob.abgl + '. ' : '') + 'Vorschläge bitte noch ansehen' : kiOn ? (kiStop ? 'Wird nach dieser Arbeit angehalten …' : 'noch etwa ' + min + (min === 1 ? ' Minute' : ' Minuten')) :
       kiJob.msg || (bad.length ? 'Nicht geklappt – ' + bad.join(' · ') : 'Die fertigen Ergebnisse sind gespeichert');
     const btn = done ? h('button', { type: 'button', class: 'primary', onclick: () => {
         kiJob = null; kiKeep(); kiDraw();
@@ -7620,12 +7681,14 @@ async function fetchCorrections(cls, tab) {
               rec.sekunden = Math.round((Date.now() - t0) / 1000); out.schueler.push(rec); got++;
               await put();
             }
+            st.textContent = 'Abgleich am Schluss …';
+            try { out.abgleich = await examAlignRun(col, out.schueler, via, key); } catch (e) { out.abgleichFehler = e.message; }
             out.fertig = true; await put(); okRuns++;
           } catch (e) { err = e.message; }
         }
         kiCmp = false; kiAwake(false); btn.disabled = false;
         st.textContent = err ? 'Abgebrochen' + (N > 1 ? ' im Lauf ' + (okRuns + 1) + ' von ' + N : '') + ' nach ' + got + ' von ' + list.length + ' Arbeiten: ' + err :
-          'Fertig: ' + (N > 1 ? N + ' Läufe mit je ' : '') + list.length + ' Arbeiten geprüft und in der OneDrive abgelegt' + (bad ? ' (' + bad + '-mal nicht geklappt)' : '') + '. Im Pultbuch wurde nichts geändert.';
+          'Fertig: ' + (N > 1 ? N + ' Läufe mit je ' : '') + list.length + ' Arbeiten geprüft, am Schluss abgeglichen und in der OneDrive abgelegt' + (bad ? ' (' + bad + '-mal nicht geklappt)' : '') + '. Im Pultbuch wurde nichts geändert.';
       });
       return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), st), btn);
     });
