@@ -298,6 +298,9 @@ body.haskibar { padding-bottom: 130px; }
 .exgoal { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 6px 0; }
 .exgoal select { flex: none; }
 .exshow { border-top: 1px solid var(--line, #e3e3e3); margin-top: 10px; padding-top: 6px; }
+.softbad { color: #c8102e; font-weight: 600; font-size: 14px; }
+.softtasks label.exrow { padding: 6px 0; cursor: pointer; }
+@media (max-width: 520px) { .softrow { flex-wrap: wrap; } .softrow .grow { flex: 1 1 100%; } .softrow button { flex: 1 1 100%; } }
 .exchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .exchip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; border: 1px solid #d0d0d0; color: #777; font-size: 14px; cursor: pointer; user-select: none; }
 .exchip.on { border-color: #c8102e; color: #c8102e; background: #fff1f3; }
@@ -4550,7 +4553,7 @@ async function editExam(tab, col, draft) {
     const rew = ex._rew && Object.keys(ex._rew).length ? ex._rew : null;
     if (rew && cls) for (const st of cls.students) for (const suf of [':p', ':k']) {
       const c = getCell(tab, st.id, col.id + suf);
-      if (c && c.v && c.v.p) { const v = examCopy(c.v); Object.assign(v, examScale(v, rew)); setCell(tab, st.id, col.id + suf, v); }
+      if (c && c.v && c.v.p) { const v = examCopy(c.v); Object.assign(v, examScale(v, rew)); if (v.vor) v.vor.p = examScale(v.vor, rew).p; setCell(tab, st.id, col.id + suf, v); }
     }
     col.exam ={ text: ex.text || '', tasks: ex.tasks, sol: ex.sol.map(s => s.r ? { name: s.name, t: s.t, r: s.r } : { name: s.name, t: s.t }), key, tend: tend.checked };
     if (Lsave) col.exam.diff = { levels: Lsave.map(l => ({ name: (l.name || '').trim() || 'Stufe', best: l.best || '1' })) };
@@ -4791,24 +4794,29 @@ async function scanBlobUrl(name) {
   return URL.createObjectURL(await r.blob());
 }
 
-const EXAM_SYSTEM = `Du hilfst einer Lehrkraft beim Korrigieren einer schriftlichen Klausur. Du bekommst die Aufgabenstellung, den Erwartungshorizont (Aufgaben A1, A2 … mit Höchstpunkten und erwarteter Lösung) und die gescannten Seiten einer handschriftlichen Schülerarbeit.
+/* Zwei Stufen (Vorgabe der Lehrkraft, 19.12.2026): Zuerst wird hart korrigiert, ohne Teilpunkte und Folgefehler. Nur wenn sie
+   „5er und 6er reduzieren“ antippt, sucht Korrifix in den gewählten Aufgaben Teilpunkte (soft = true). */
+const examSystem = soft => `Du hilfst einer Lehrkraft beim Korrigieren einer schriftlichen Klausur. Du bekommst die Aufgabenstellung, den Erwartungshorizont (Aufgaben A1, A2 … mit Höchstpunkten und erwarteter Lösung) und die gescannten Seiten einer handschriftlichen Schülerarbeit.
 - Lies die Handschrift sorgfältig, auch Durchgestrichenes und Randnotizen. Bewerte jede Aufgabe nach dem gedruckten Arbeitsauftrag und dem Erwartungshorizont. Punkte in halben Schritten (keine Viertelpunkte – die vergibt nur die Lehrkraft), nie mehr als die Höchstpunkte.
-- Rechenaufgaben: Zwischenschritte zählen. Gib Teilpunkte für jeden richtigen Schritt, auch wenn das Endergebnis falsch ist. Folgefehler: Wer mit einem falschen Zwischenergebnis richtig weiterrechnet, verliert nur beim ersten Fehler Punkte. Stehen im Erwartungshorizont Punkte je Schritt, halte dich genau daran.
-- Zeichnungen im Koordinatensystem (Punkte, Geraden, Kurven, Figuren): nie nach Augenschein abhaken, sondern in dieser Reihenfolge prüfen. 1. Das System selbst: beide Achsen als Linien gezeichnet, Zahlen AN den Gitterlinien (nicht dazwischen), überall gleiche Abstände, Einheit wie in der Aufgabe verlangt. 2. Ist ein vom Schüler SELBST gezeichnetes System in einem dieser Punkte falsch, gibt es für alles, was darin eingezeichnet ist, 0 Punkte – auch wenn es zu den eigenen Zahlen passt; das ist kein Folgefehler, also kein „ff“, sondern „f“. Nur was an den Achsen richtig ist, zählt noch. 3. Passt das System, rechne für jeden Punkt die Soll-Stelle aus (Ursprung + Koordinate mal Einheit, bei Geraden und Kurven mindestens zwei weit auseinanderliegende Punkte) und vergleiche sie mit der Zeichnung: höchstens etwa ein halbes Kästchen daneben ist richtig, mehr ist falsch. Verbindungen laufen von Soll-Punkt zu Soll-Punkt in der verlangten Reihenfolge. Eine Gerade, die nicht auf der Soll-Geraden liegt, gibt 0 Punkte; nur durch den Ursprung zu gehen zählt nicht. Teilpunkte nur, wenn bei y = mx + c der y-Achsenabschnitt oder die Steigung stimmt oder ein richtiger Punkt markiert ist. Vertauschte Koordinaten (x und y) sind falsch, beim Einzeichnen und beim Ablesen. 4. In einem VORGEDRUCKTEN System gilt für eine falsche eigene Beschriftung weiter die Folgefehler-Regel.
+${soft ?
+`- ZWEITER DURCHGANG, Teilpunkte suchen: Die harte Korrektur ist vorbei, die Lehrkraft möchte jetzt vertretbare Teilpunkte. Gib Punkte für jeden richtigen Teilschritt und jeden richtigen Ansatz, auch wenn das Endergebnis falsch ist. Folgefehler: Wer mit einem falschen Zwischenergebnis richtig weiterrechnet, verliert nur beim ersten Fehler Punkte. Stehen im Erwartungshorizont Punkte je Schritt, halte dich genau daran. Gib nichts ohne erkennbare richtige Leistung und nenne in der Begründung, wofür der Teilpunkt ist.` :
+`- ERSTER DURCHGANG, hart korrigieren: Eine Teilantwort (Teilaufgabe a, b, c …, einzelne Lücke, einzelne Rechnung, einzelner verlangter Punkt oder einzelne verlangte Gerade) bekommt ihre Punkte nur, wenn sie richtig ist, sonst 0. Keine Teilpunkte für Zwischenschritte oder Ansätze und keine Punkte für Folgefehler, auch wenn im Erwartungshorizont Punkte je Schritt stehen – die gelten erst, wenn die Lehrkraft später Teilpunkte suchen lässt. Verlangt eine Aufgabe mehrere Teilantworten, zählt jede für sich. Siehst du eine Stelle, an der Teilpunkte vertretbar wären, gib sie nicht, sondern schreib in die Begründung kurz „Teilpunkte möglich: …“.`}
+- Zeichnungen im Koordinatensystem (Punkte, Geraden, Kurven, Figuren): nie nach Augenschein abhaken, sondern in dieser Reihenfolge prüfen. 1. Das System selbst: beide Achsen als Linien gezeichnet, Zahlen AN den Gitterlinien (nicht dazwischen), überall gleiche Abstände, Einheit wie in der Aufgabe verlangt. 2. Ist ein vom Schüler SELBST gezeichnetes System in einem dieser Punkte falsch, gibt es für alles, was darin eingezeichnet ist, 0 Punkte – auch wenn es zu den eigenen Zahlen passt; das ist kein Folgefehler, also kein „ff“, sondern „f“. ${soft ? 'Was an den Achsen richtig ist (Linien, Beschriftung, Einteilung, jede Achse für sich), bekommt Teilpunkte.' : 'Auch für richtige Teile der Achsen gibt es dann nichts.'} 3. Passt das System, rechne für jeden Punkt die Soll-Stelle aus (Ursprung + Koordinate mal Einheit, bei Geraden und Kurven mindestens zwei weit auseinanderliegende Punkte) und vergleiche sie mit der Zeichnung: höchstens etwa ein halbes Kästchen daneben ist richtig, mehr ist falsch. Verbindungen laufen von Soll-Punkt zu Soll-Punkt in der verlangten Reihenfolge. ${soft ? 'Liegt eine Gerade nicht auf der Soll-Geraden, gibt es Teilpunkte nur, wenn bei y = mx + c der y-Achsenabschnitt oder die Steigung stimmt oder ein richtiger Punkt markiert ist; nur durch den Ursprung zu gehen zählt nicht.' : 'Eine Gerade, die nicht auf der Soll-Geraden liegt, gibt 0 Punkte, ohne Teilpunkte.'} Vertauschte Koordinaten (x und y) sind falsch, beim Einzeichnen und beim Ablesen. ${soft ? '4. In einem VORGEDRUCKTEN System gilt für eine falsche eigene Beschriftung die Folgefehler-Regel.' : '4. Auch in einem VORGEDRUCKTEN System zählt nur die richtige Stelle, kein Folgefehler.'}
 - Begründung je Aufgabe: ein kurzer Satz auf Deutsch – was richtig ist, was fehlt oder falsch ist. Fehlt die Aufgabe, schreib das.
 - Nichts eingetragen (Aufgabe, Teilaufgabe oder Lücke leer): 0 Punkte dafür und KEINE Markierung in „markierungen“ (kein f, kein ?), auch keine Lösung hinschreiben. Stattdessen genau EIN Eintrag in „leer“: das leere Antwortfeld mit x, y = obere linke Ecke, w = Breite, h = Höhe (Antwortlinien, Kästchenbereich oder freie Fläche dieser Teilaufgabe), ohne gedruckten Text, ohne Schrift des Schülers und ohne die Spalte der Punktzahlen (x + w höchstens 0,8). Die Lehrkraft sieht dort einen schrägen Strich. Ist nichts leer, bleibt „leer“ eine leere Liste.
-- Punkte und Markierungen müssen zusammenpassen, prüfe das am Ende für jede Teilaufgabe einzeln: nur Haken und alle Vorgaben erfüllt → volle Punkte; falsches Endergebnis → nie volle Punkte, aber Teilpunkte für richtige Schritte; Teilaufgabe fehlt → 0 Punkte. Ordne jeden Fehler der Teilaufgabe zu, in der er passiert ist (z. B. falsche Gesamtzahl in a), auch wenn b) damit richtig weiterrechnet → b) ist Folgefehler und bekommt volle Punkte für den richtigen Weg). Verlangt der Auftrag einen Antwortsatz, fehlt er → ein eigenes f.
+- Punkte und Markierungen müssen zusammenpassen, prüfe das am Ende für jede Teilaufgabe einzeln: nur Haken und alle Vorgaben erfüllt → volle Punkte; ${soft ? 'falsches Endergebnis → nie volle Punkte, aber Teilpunkte für richtige Schritte' : 'falsche Teilantwort → 0 Punkte dafür'}; Teilaufgabe fehlt → 0 Punkte. Ordne jeden Fehler der Teilaufgabe zu, in der er passiert ist (z. B. falsche Gesamtzahl in a), auch wenn b) damit richtig weiterrechnet${soft ? ' → b) ist Folgefehler und bekommt volle Punkte für den richtigen Weg' : '; b) ist dann trotzdem falsch und bekommt 0 Punkte'}). Verlangt der Auftrag einen Antwortsatz, fehlt er → ein eigenes f.
 - „unsicher“ = true, wenn du eine Stelle nicht sicher lesen konntest oder die Bewertung zweifelhaft ist.
 - Ort je Aufgabe (Punktzahl): seite (1, 2, …), y = Höhe der gedruckten Zeile dieser Teilaufgabe („a) …“, „b) …“; bei Lücken die Zeile der Lücke; steht die Teilaufgabe nicht einzeln gedruckt, die Zeile, auf der ihre Lösung beginnt), 0 = oben, 1 = unten; x = 0,84 am rechten Rand (so dass z. B. „2,5/2,5“ noch ganz aufs Blatt passt). Alle Punktzahlen einer Seite stehen so untereinander am rechten Rand, jede auf Höhe ihrer Teilaufgabe, nie auf Schrift. Ort der Summe: freie Stelle unter der letzten Lösung.
 - Rückmeldung: zwei bis drei Sätze an den Schüler, freundlich und konkret, ohne Note und ohne Punktzahl.
 - Arbeitsauftrag wörtlich prüfen: Lies zu jeder Teilaufgabe (a, b, c …) den gedruckten Auftrag Wort für Wort und prüfe jede Vorgabe einzeln: geforderte Werkzeuge (z. B. „mit dem Zirkel“, „mit dem Lineal“ – freihand gezeichnete Kreise oder krumme Linien erfüllen das nicht), geforderte Bezeichnungen und Beschriftungen genau wie verlangt (z. B. „r“ statt des Wortes „Radius“, „M“ statt „Mittelpunkt“; ein Radius ist eine Strecke vom Mittelpunkt zur Kreislinie), geforderte Maße und Einheiten, geforderter Rechenweg („schriftlich“, „Rechnung aufschreiben“) und Darstellungsform. Jede nicht oder anders erfüllte Vorgabe kostet Punkte, bekommt ein eigenes „f“ an der Stelle und wird in der Begründung genannt. Nicht Verlangtes bringt keine Punkte.
-- Inhaltlich wohlwollend: Sinngemäß richtige Erklärungen in einfachen Worten bekommen volle Punkte, richtige Ansätze mit unklarer Begründung halbe. Kleine Schreib- oder Formfehler bei sonst erfüllter Vorgabe kosten höchstens 0,25 – eine nicht erfüllte Vorgabe des Auftrags ist aber kein kleiner Formfehler. Volle Punkte nur, wenn wirklich alle Vorgaben erfüllt sind.
+- Inhaltlich wohlwollend: Sinngemäß richtige Erklärungen in einfachen Worten bekommen volle Punkte, richtige Ansätze mit unklarer Begründung ${soft ? 'halbe' : 'keine'}. Kleine Schreib- oder Formfehler bei sonst erfüllter Vorgabe kosten höchstens 0,25 – eine nicht erfüllte Vorgabe des Auftrags ist aber kein kleiner Formfehler. Volle Punkte nur, wenn wirklich alle Vorgaben erfüllt sind.
 - Bewerte alle Aufgaben aus dem Erwartungshorizont. Stehen auf dem Blatt weitere Aufgaben, markiere sie trotzdem mit Haken und f.
-- Haken und f („markierungen“): für JEDE einzelne Teilantwort (jede Lücke, jede Zeile, jeder Rechenschritt, jede Vorgabe einer Zeichnung) ein Eintrag; jede bearbeitete Teilaufgabe bekommt mindestens einen. t = "r" richtig (Haken), "f" falsch, in einer begonnenen Antwort fehlend oder Vorgabe nicht erfüllt, "ff" Folgefehler (mit falschem Zwischenergebnis richtig weitergerechnet), "q" nur wenn die Stelle unleserlich oder eine Erklärung bloß ungenau ist. Wo Punkte abgezogen werden, steht mindestens ein "f" (oder "ff"/"q"), außer es fehlen nur leere Felder aus „leer“. Bei "f" in „richtig“ kurz die richtige Antwort oder was fehlt (höchstens etwa 30 Zeichen, z. B. "doppelt", "mit dem Zirkel zeichnen"), bei "ff" am ersten Fehler der Kette die richtige Antwort, sonst „richtig“ leer. x/y = linker Anfang des Eintrags auf seiner Grundlinie, direkt RECHTS neben der Teilantwort auf derselben Zeile (Haken direkt hinter dem Ergebnis, „f“ mit der richtigen Lösung direkt hinter der falschen Antwort, etwa eine halbe Kästchenbreite Abstand). Nur wenn rechts daneben Schrift steht, direkt darunter in die nächste freie Zeile unter dieselbe Antwort. Nie weit weg von der Antwort, nie auf Schrift des Schülers, nie auf gedrucktem Text, nie über einem anderen Eintrag, ganz innerhalb der Seite und nicht in der Spalte der Punktzahlen am rechten Rand (x + Länge bleibt unter 0,8). „aufgabe“ = die Aufgabe, zu der die Markierung gehört (z. B. "A3"). stelle_x und stelle_y immer -1.
+- Haken und f („markierungen“): für JEDE einzelne Teilantwort (jede Lücke, jede Zeile, jeder Rechenschritt, jede Vorgabe einer Zeichnung) ein Eintrag; jede bearbeitete Teilaufgabe bekommt mindestens einen. t = "r" richtig (Haken), "f" falsch, in einer begonnenen Antwort fehlend oder Vorgabe nicht erfüllt, "ff" Folgefehler (mit falschem Zwischenergebnis richtig weitergerechnet${soft ? '' : '; im ersten Durchgang NICHT verwenden, dort "f"'}), "q" nur wenn die Stelle unleserlich oder eine Erklärung bloß ungenau ist. Wo Punkte abgezogen werden, steht mindestens ein "f" (oder "ff"/"q"), außer es fehlen nur leere Felder aus „leer“. Bei "f" in „richtig“ kurz die richtige Antwort oder was fehlt (höchstens etwa 30 Zeichen, z. B. "doppelt", "mit dem Zirkel zeichnen"), bei "ff" am ersten Fehler der Kette die richtige Antwort, sonst „richtig“ leer. x/y = linker Anfang des Eintrags auf seiner Grundlinie, direkt RECHTS neben der Teilantwort auf derselben Zeile (Haken direkt hinter dem Ergebnis, „f“ mit der richtigen Lösung direkt hinter der falschen Antwort, etwa eine halbe Kästchenbreite Abstand). Nur wenn rechts daneben Schrift steht, direkt darunter in die nächste freie Zeile unter dieselbe Antwort. Nie weit weg von der Antwort, nie auf Schrift des Schülers, nie auf gedrucktem Text, nie über einem anderen Eintrag, ganz innerhalb der Seite und nicht in der Spalte der Punktzahlen am rechten Rand (x + Länge bleibt unter 0,8). „aufgabe“ = die Aufgabe, zu der die Markierung gehört (z. B. "A3"). stelle_x und stelle_y immer -1.
 - Rechtschreibung: jedes sicher falsch geschriebene Wort der Schülerantworten (nicht den gedruckten Text) mit x = linker Anfang des Wortes, y = Grundlinie, w = Breite des Wortes, h = Höhe der Kleinbuchstaben samt Oberlängen, „falsch“ wie geschrieben, „richtig“ als ganzes Wort. Auch Groß-/Kleinschreibung, fehlende Buchstaben, ss/ß, Getrennt-/Zusammenschreibung. Unleserliche Wörter weglassen. Jedes falsche Wort genau einmal eintragen. Rechtschreibung ändert die Punkte nicht, außer der Erwartungshorizont sagt es.
 - Differenzierte Arbeit (wenn Stufen genannt sind): je Aufgabe erkennen, welche Stufe bearbeitet wurde, und in „stufe“ die Nummer ab 0 (leichteste) angeben, sonst -1. Punkte höchstens bis zur Höchstzahl dieser Stufe; sind mehrere bearbeitet, die bessere werten und das in der Begründung sagen.
 - Alle Orte als Anteil der aufrechten Seite (0 bis 1), seite = Seite der Schülerarbeit ab 1. Lies die Stellen genau am Bild ab.
 - Du machst nur Vorschläge; die Lehrkraft prüft und entscheidet.`;
+const EXAM_SYSTEM = examSystem(false);
 const EXAM_PLACE = { type: 'object', additionalProperties: false, required: ['seite', 'x', 'y'], properties: { seite: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' } } };
 const EXAM_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['aufgaben', 'summe_ort', 'rueckmeldung', 'markierungen', 'leer', 'rechtschreibung'],
@@ -4992,19 +5000,20 @@ async function examCall(system, schema, content, key) {
   try { return JSON.parse((msg.content || []).find(b => b.type === 'text').text); } catch (e) { throw new Error('Die Antwort von Korrifix war unvollständig. Bitte noch einmal.'); }
 }
 /* Schickt Erwartungshorizont, Musterlösung und Seiten an die KI – ohne Namen, die Arbeit heißt nur S1, S2 … */
-async function examAskKI(cls, tab, st, col, pages, key) {
+async function examAskKI(cls, tab, st, col, pages, key, soft) {   // soft = Liste der Aufgaben-IDs, in denen Teilpunkte gesucht werden
   const ex = col.exam, kz = 'S' + (cls.students.indexOf(st) + 1), sol = ex.sol || [], LVs = examLevels(ex);
   const content = [{ type: 'text', text: 'Arbeit von ' + kz + ' – ' + tab.name + ', ' + col.name + '\n\nAufgabenstellung und Hinweise:\n' + (ex.text || '(keine)') +
     (LVs ? '\n\nDifferenzierte Arbeit mit den Stufen ' + LVs.map((l, i) => i + ' = „' + l.name + '“').join(', ') + ' (von leicht nach schwer).' : '') +
     '\n\nErwartungshorizont:\n' + ex.tasks.map((t, i) => 'A' + (i + 1) + ' „' + t.name + '“ (höchstens ' + fmtP(t.max) + ' Punkte' +
       (LVs ? '; je Stufe ' + LVs.map((l, li) => fmtP(examTaskMax(ex, t, li))).join(' / ') : '') + '):\n' + (t.exp || '(keine Angabe, siehe Musterlösung)')).join('\n\n') +
     (sol.length ? '\n\nZuerst ' + sol.length + ' Seite(n) Musterlösung mit Erwartungen der Lehrkraft, danach die Schülerarbeit.' : '') +
+    (soft ? '\n\nTeilpunkte suchen nur in: ' + ex.tasks.map((t, i) => soft.includes(t.id) ? 'A' + (i + 1) : '').filter(Boolean).join(', ') + '. Alle anderen Aufgaben sind fertig bewertet; gib sie trotzdem mit an.' : '') +
     '\n\nDie Schülerarbeit hat ' + pages.length + ' Seiten in dieser Reihenfolge. Schwarze Felder verdecken nur den Namen und gehören nicht zur Arbeit.' }];
   for (let i = 0; i < sol.length; i++) content.push(...await examImage(sol[i].name, sol[i].r, 'Musterlösung Seite ' + (i + 1)));
   const cvs = [];
   for (let i = 0; i < pages.length; i++)
     content.push(...await examImage(pages[i].name, pageDeg(tab, st.id, pages[i]), 'Schülerarbeit Seite ' + (i + 1), maskOf(tab, st.id, col).filter(r => r.pg === i), cvs));
-  const raw = await examCall(EXAM_SYSTEM, EXAM_SCHEMA, content, key);
+  const raw = await examCall(soft ? examSystem(true) : EXAM_SYSTEM, EXAM_SCHEMA, content, key);
   let inks = null;
   try { inks = {}; pages.forEach((p, i) => { const m = cvs[i] && inkMap(cvs[i]); if (m) inks[p.key] = m; }); } catch (e) { inks = null; }   // Einrasten ist nur eine Hilfe
   return examFromKI(ex, pages, raw, inks);
@@ -5165,13 +5174,13 @@ function examFromKI(ex, pages, obj, inks) {
   k.m = (obj.markierungen || []).map(e => { const q = place(e); if (!q) return null;
     const t = ['f', 'ff', 'q'].includes(e.t) ? e.t : 'r', id = taskOf(e.aufgabe);
     if (id) (own[id] = own[id] || []).push({ t, c: String(e.richtig || '') });
-    if (t === 'f' && /aufgabe fehlt/i.test(e.richtig || '')) return emptyMark(q, { x: q.x, y: q.y });   // ohne Feld: nur der Hinweis
-    return Object.assign({ pg: q.pg, x: q.x, y: q.y, t }, e.richtig ? { c: String(e.richtig).slice(0, 60) } : {}); }).filter(Boolean);
+    if (t === 'f' && /aufgabe fehlt/i.test(e.richtig || '')) return Object.assign(emptyMark(q, { x: q.x, y: q.y }), id ? { a: id } : {});   // ohne Feld: nur der Hinweis
+    return Object.assign({ pg: q.pg, x: q.x, y: q.y, t }, id ? { a: id } : {}, e.richtig ? { c: String(e.richtig).slice(0, 60) } : {}); }).filter(Boolean);
   // Leere Felder: schräger Strich; zählt beim Abgleich mit den Punkten wie eine fehlende Aufgabe
   for (const e of obj.leer || []) {
     const q = place(e); if (!q) continue;
     const id = taskOf(e.aufgabe); if (id) (own[id] = own[id] || []).push({ t: 'f', c: 'Aufgabe fehlt' });
-    k.m.push(emptyMark(q, e));
+    k.m.push(Object.assign(emptyMark(q, e), id ? { a: id } : {}));
   }
   // Gleiche Berichtigung doppelt (gleiches Wort, gleiche Seite): nur die erste behalten.
   // Korrifix nennt die Grundlinie meist etwas zu hoch, der Strich ging dann durchs Wort (Testlauf 08.12.2026): ein Drittel Worthöhe tiefer.
@@ -5925,13 +5934,85 @@ function examDialog(cls, tab, st, col) {
   return pr.then(r => { if (fb.value !== (examData(tab, st.id, col).g || '')) { d.g = fb.value; store(); } canvases.forEach(c => c.free()); return r; });
 }
 
+/* „5er und 6er reduzieren“: Ergebnis des zweiten Durchgangs in den Vorschlag der harten Korrektur einarbeiten.
+   Nur die gewählten Aufgaben, und nur nach oben. vor = Stand davor (Punkte, Haken/f), bis die Erhöhung übernommen ist;
+   tp = Kennung des Durchgangs. */
+function examSoftMerge(ex, old, neu, ids, tp) {
+  const k = examCopy(old), up = [];
+  for (const t of ex.tasks) {
+    if (!ids.includes(t.id)) continue;
+    const n = neu.p[t.id], o = old.p[t.id];
+    if (n == null || o == null || n <= o) continue;
+    up.push(t.id); k.p[t.id] = n; k.w = k.w || {}; k.w[t.id] = 'Teilpunkte: ' + fmtP(o) + ' → ' + fmtP(n) + ' P. ' + ((neu.w || {})[t.id] || '');
+    k.u = k.u || {}; k.u[t.id] = !!(neu.u || {})[t.id]; if (k.rw) delete k.rw[t.id];
+    if (neu.lv && neu.lv[t.id] != null) { k.lv = k.lv || {}; k.lv[t.id] = neu.lv[t.id]; }
+  }
+  k.tp = tp;
+  if (!up.length) return k;
+  k.vor = old.vor || { p: examCopy(old.p), m: examCopy(old.m || []) };
+  // Haken und f der erhöhten Aufgaben austauschen; ältere Vorschläge ohne Zuordnung nur, wenn alle Aufgaben dran waren
+  const om = old.m || [], nm = neu.m || [];
+  if (nm.length && nm.every(e => e.a) && om.every(e => e.a)) k.m = om.filter(e => !up.includes(e.a)).concat(nm.filter(e => up.includes(e.a)));
+  else if (nm.length && ex.tasks.every(t => ids.includes(t.id))) k.m = nm;
+  k.at = nowIso();
+  return k;
+}
+/* Aufgaben, deren übernommene Punkte noch genau dem Stand vor dem zweiten Durchgang entsprechen (von Hand Geändertes bleibt). */
+const examRaised = (k, d) => k && k.vor && d.p ? Object.keys(k.vor.p).filter(id => k.p[id] > k.vor.p[id] && d.p[id] === k.vor.p[id]) : [];
+/* Schnitt und Zahl der Fünfen und Sechsen aus den übernommenen Punkten (sonst aus dem Vorschlag). */
+function examStand(cls, tab, col) {
+  const gs = cls.students.map(st => {
+    const d = examData(tab, st.id, col), k = (getCell(tab, st.id, col.id + ':k') || {}).v;
+    return examGrade(col.exam, examSum(col.exam, d.p && Object.keys(d.p).length ? d : k && k.p ? k : { p: {} }));
+  }).filter(Boolean);
+  const low = gs.filter(g => +g[0] >= 5).length, avg = gs.length ? gs.reduce((s, g) => s + gradeVal(g), 0) / gs.length : null;
+  return { n: gs.length, low, avg, bad: gs.length > 0 && (avg >= 4 || low / gs.length > 0.3) };
+}
+/* Zeile je Leistung: Stand nach der harten Korrektur und der Knopf für den zweiten Durchgang. go(col, ids, melden) startet ihn. */
+function softRow(cls, tab, col, go) {
+  const list = () => cls.students.filter(s => scanPages(tab, s.id, col.id).length && kiHas(tab, s.id, col));
+  const info = h('span', {}), msg = h('span', { class: 'hint' });
+  const btn = h('button', { type: 'button' }, '5er und 6er reduzieren');
+  const row = h('div', { class: 'exrow inboxrow softrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), info, h('br'), msg), btn);
+  row.upd = () => {
+    const s = examStand(cls, tab, col), n = list().length;
+    row.hidden = !n || !s.n;
+    info.className = s.bad ? 'softbad' : 'hint';
+    info.textContent = s.n ? 'Schnitt ' + fmtNum(s.avg) + ' · ' + s.low + ' von ' + s.n + ' mit 5 oder 6' : '';
+    btn.disabled = kiOn;
+  };
+  btn.addEventListener('click', async () => {
+    const studs = list(), pick = new Set(col.exam.tasks.map(t => t.id));
+    const quote = t => { let a = 0, b = 0; for (const s of studs) { const k = getCell(tab, s.id, col.id + ':k').v, d = examData(tab, s.id, col), v = d.p && d.p[t.id] != null ? d.p[t.id] : k.p[t.id]; if (v != null) { a += v; b += examTaskMax(col.exam, t, k.lv ? k.lv[t.id] : null); } } return b ? Math.round(a / b * 100) + ' %' : '–'; };
+    const r = await dlg('5er und 6er reduzieren', h('div', {},
+      h('p', {}, 'Korrifix sucht in den gewählten Aufgaben Teilpunkte: richtige Teilschritte, richtige Teile der Achsen und Folgefehler. Das gilt für alle ' + studs.length + ' Arbeiten gleich. Punkte werden dabei nie weniger.'),
+      h('h3', { class: 'sec' }, 'In diesen Aufgaben suchen'),
+      h('div', { class: 'softtasks' }, col.exam.tasks.map(t => h('label', { class: 'exrow' }, h('span', { class: 'grow' }, t.name), h('span', { class: 'hint' }, quote(t) + ' erreicht'),
+        h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: true, 'aria-label': t.name, onchange: e => { if (e.target.checked) pick.add(t.id); else pick.delete(t.id); } })))),
+      h('p', { class: 'hint' }, 'Es entstehen nur Vorschläge. Eingetragen wird erst, wenn du sie übernimmst.')),
+      [{ label: 'Abbrechen', value: null }, { label: 'Teilpunkte suchen', primary: true, fn: async () => { if (!pick.size) { alert('Bitte mindestens eine Aufgabe wählen.'); return KEEP; } return 'ok'; } }]);
+    if (r !== 'ok' || kiOn) return;
+    btn.disabled = true;
+    try { await go(col, col.exam.tasks.map(t => t.id).filter(id => pick.has(id)), studs, t => { msg.textContent = t; }); } catch (e) { msg.textContent = e.message; }
+    btn.disabled = kiOn;
+  });
+  row.upd();
+  return row;
+}
+function softBox(cls, tab, go) {
+  const rows = tab ? tab.columns.filter(c => c.scan && c.exam && c.exam.tasks.length).map(c => softRow(cls, tab, c, go)) : [];
+  const box = h('div', {}, h('h3', { class: 'sec low' }, 'Nach der harten Korrektur'), rows);
+  box.upd = () => { rows.forEach(r => r.upd()); box.hidden = rows.every(r => r.hidden); };
+  box.upd();
+  return box;
+}
 /* Offene Vorschläge einer Leistung: Schüler mit Vorschlag, bei denen Punkte oder Note noch fehlen. */
 function examPending(cls, tab, col) {
   return cls.students.filter(st => {
     const k = (getCell(tab, st.id, col.id + ':k') || {}).v;
     if (!k) return false;
     const d = examData(tab, st.id, col);
-    return !(d.p && Object.keys(d.p).length) || !getCell(tab, st.id, col.id) || ((k.m || []).length && !(d.m || []).length);
+    return !(d.p && Object.keys(d.p).length) || !getCell(tab, st.id, col.id) || ((k.m || []).length && !(d.m || []).length) || examRaised(k, d).length > 0;
   });
 }
 /* Alle offenen Vorschläge übernehmen: Punkte, Stellen, Haken/f, Rechtschreibung, Rückmeldung und die
@@ -5942,7 +6023,15 @@ function examAcceptAll(cls, tab, col) {
   for (const st of examPending(cls, tab, col)) {
     const k = getCell(tab, st.id, col.id + ':k').v, pc = getCell(tab, st.id, col.id + ':p'), cg = getCell(tab, st.id, col.id);
     before.push({ sid: st.id, p: pc ? examCopy(pc.v) : null, g: cg ? cg.v : null });
-    const d = examData(tab, st.id, col);
+    const d = examData(tab, st.id, col), up = examRaised(k, d);
+    if (up.length) {   // Teilpunkte aus dem zweiten Durchgang nachtragen; die Note nur, wenn sie noch die errechnete ist
+      const og = examGrade(col.exam, examSum(col.exam, d));
+      up.forEach(id => { d.p[id] = k.p[id]; if (d.rw) delete d.rw[id]; if (k.lv && k.lv[id] != null) { d.lv = d.lv || {}; d.lv[id] = k.lv[id]; } });
+      if (JSON.stringify(d.m || []) === JSON.stringify(k.vor.m || [])) d.m = examCopy(k.m || []);
+      setCell(tab, st.id, col.id + ':p', examCopy(d)); ns++;
+      const g = examGrade(col.exam, examSum(col.exam, d));
+      if (cg && String(cg.v) === og && g && g !== og) { setCell(tab, st.id, col.id, g); ng++; }
+    }
     if (!(d.p && Object.keys(d.p).length)) {
       d.p = examCopy(k.p || {}); if (k.rw) d.rw = examCopy(k.rw);
       if (k.lv) d.lv = Object.assign({}, k.lv, d.lv || {});
@@ -7086,8 +7175,8 @@ async function mkDialog(tab, col) {
    korrigiert und legt die Vorschläge in den Eingang. Seiten, die noch auf diesem Gerät warten,
    werden vorher hochgeladen. */
 const ORDERS = APPROOT + DD + ('Korrektur-Auftraege' + SFX) + '/';
-async function orderCorrection(cls, tab, col, progress) {
-  const studs = cls.students.map((s, i) => ({ s, kz: 'S' + (i + 1), pages: scanPages(tab, s.id, col.id) })).filter(x => x.pages.length);
+async function orderCorrection(cls, tab, col, progress, soft) {   // soft = { ids: Aufgaben, sids: Schüler }: zweiter Durchgang, nur Teilpunkte
+  const studs = cls.students.map((s, i) => ({ s, kz: 'S' + (i + 1), pages: scanPages(tab, s.id, col.id) })).filter(x => x.pages.length && (!soft || soft.sids.includes(x.s.id)));
   if (!studs.length) throw new Error('Noch keine Arbeit gescannt.');
   const names = new Set(studs.flatMap(x => x.pages.map(p => p.name)).concat(((col.exam && col.exam.sol) || []).map(s => s.name)));
   for (let i = 0; i < 5; i++) {   // erst alle Seiten in die OneDrive bringen
@@ -7110,10 +7199,10 @@ async function orderCorrection(cls, tab, col, progress) {
   }
   const ex = col.exam || {};
   const order = {
-    version: 2, at: nowIso(), abgedeckt: true, seitenordner: dir,
+    version: 2, at: nowIso(), abgedeckt: true, teilpunkte: soft ? soft.ids : undefined, seitenordner: dir,
     klasse: { id: cls.id, name: cls.name }, fach: { id: tab.id, name: tab.name }, leistung: { id: col.id, name: col.name },
     exam: { text: ex.text || '', tasks: ex.tasks || [], stufen: examLevels(ex) || undefined, schluessel: ex.key || EXAM_KEY, musterloesung: (ex.sol || []).map(s => ({ datei: s.name, drehung: s.r || 0 })) },
-    schueler: studs.map(x => ({ id: x.s.id, kuerzel: x.kz,
+    schueler: studs.map(x => ({ id: x.s.id, kuerzel: x.kz, bisher: soft ? (({ p, w, m }) => ({ p, w, m }))(getCell(tab, x.s.id, col.id + ':k').v) : undefined,
       seiten: x.pages.map((p, i) => ({ datei: x.kz + '-' + (i + 1) + '.jpg', drehung: 0, original: p.name })) }))
   };
   const r = await fetch(ORDERS + encodeURIComponent(col.id) + '.json:/content', { method: 'PUT',
@@ -7137,7 +7226,7 @@ function kiFind() {
   const j = kiJob, cls = j && S.classes.find(c => c.id === j.c), tab = cls && cls.tabs.find(t => t.id === j.t), col = tab && tab.columns.find(c => c.id === j.l);
   if (!col || !col.exam) return null;
   const list = j.s.map(x => ({ ...x, st: cls.students.find(s => s.id === x.i) })).filter(x => x.st);
-  return { cls, tab, col, list, open: list.filter(x => !kiHas(tab, x.i, col)) };
+  return { cls, tab, col, list, open: list.filter(x => j.soft ? ((getCell(tab, x.i, col.id + ':k') || {}).v || {}).tp !== j.at : !kiHas(tab, x.i, col)) };
 }
 async function kiAwake(on) {   // Bildschirm anlassen, soweit das Gerät es kann
   try {
@@ -7160,9 +7249,10 @@ async function kiGo() {
       try {
         // Nur genau die Seiten senden, deren Namen beim Start abgedeckt und kontrolliert wurden.
         if (kiSig(f.tab, x.i, f.col.id) !== x.p) throw new Error('Die Seiten haben sich geändert. Bitte über „Korrifix prüfen lassen“ neu starten.');
-        const k = await examAskKI(f.cls, f.tab, x.st, f.col, scanPages(f.tab, x.i, f.col.id), (kiConf().key || '').trim());
+        const k = await examAskKI(f.cls, f.tab, x.st, f.col, scanPages(f.tab, x.i, f.col.id), (kiConf().key || '').trim(), kiJob.soft);
         const g = kiFind(); if (!g || !g.list.some(o => o.i === x.i)) continue;
-        setCell(g.tab, x.i, g.col.id + ':k', k); save(); again = 0; kiTimes.push(Date.now() - t0);
+        const was = (getCell(g.tab, x.i, g.col.id + ':k') || {}).v;
+        setCell(g.tab, x.i, g.col.id + ':k', kiJob.soft && was && was.p ? examSoftMerge(g.col.exam, was, k, kiJob.soft, kiJob.at) : k); save(); again = 0; kiTimes.push(Date.now() - t0);
         if (!/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !reorder) render();
       } catch (e) {
         const net = /Internet|anzeigen|geladen|Zu viele/.test(e.message) || e instanceof TypeError;
@@ -7184,7 +7274,7 @@ function kiDraw() {
   const make = () => {
     const n = f.list.length, ok = n - f.open.length, done = !f.open.length, bad = Object.values(kiJob.bad || {});
     const avg = kiTimes.length ? kiTimes.reduce((a, b) => a + b, 0) / kiTimes.length : 60000, min = Math.max(1, Math.round(f.open.length * avg / 60000));
-    const title = done ? (n === 1 ? 'Die Arbeit ist geprüft' : 'Alle ' + n + ' Arbeiten geprüft') : (kiOn ? 'Korrifix prüft ' + f.col.name : 'Unterbrochen') + ' · ' + ok + ' von ' + n + ' fertig';
+    const title = done ? (n === 1 ? 'Die Arbeit ist geprüft' : 'Alle ' + n + ' Arbeiten geprüft') : (kiOn ? (kiJob.soft ? 'Korrifix sucht Teilpunkte in ' : 'Korrifix prüft ') + f.col.name : 'Unterbrochen') + ' · ' + ok + ' von ' + n + ' fertig';
     const sub = done ? 'Vorschläge bitte noch ansehen' : kiOn ? (kiStop ? 'Wird nach dieser Arbeit angehalten …' : 'noch etwa ' + min + (min === 1 ? ' Minute' : ' Minuten')) :
       kiJob.msg || (bad.length ? 'Nicht geklappt – ' + bad.join(' · ') : 'Die fertigen Ergebnisse sind gespeichert');
     const btn = done ? h('button', { type: 'button', class: 'primary', onclick: () => {
@@ -7246,15 +7336,21 @@ async function kiBatch(cls, tab) {
       const n = examPending(cls, tab, col).length;
       return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'),
         h('span', { class: 'hint' }, n + ' Vorschläge offen. Gelb markierte Schüler bitte danach einzeln ansehen.')),
-        h('button', { type: 'button', class: 'primary', onclick: () => { examAcceptAll(cls, tab, col); drawAccept(); } }, 'Alle übernehmen'));
+        h('button', { type: 'button', class: 'primary', onclick: () => { examAcceptAll(cls, tab, col); drawAccept(); soft.upd(); } }, 'Alle übernehmen'));
     }) : [h('p', { class: 'hint' }, 'Keine offenen Vorschläge.')]));
   };
   drawAccept();
-  const upd = () => { shows.forEach(f => f()); drawAccept(); };
+  const soft = softBox(cls, tab, async (col, ids, list, say) => {
+    if (!key) { say('Zuerst in den Einstellungen den „Korrifix-Zugangscode“ eintragen.'); return; }
+    if (kiOn || !await maskDialog(cls, tab, col, list) || kiOn) return;
+    kiJob = { c: cls.id, t: tab.id, l: col.id, s: list.map(s => ({ i: s.id, p: kiSig(tab, s.id, col.id) })), bad: {}, at: nowIso(), soft: ids };
+    say(''); kiGo();
+  });
+  const upd = () => { shows.forEach(f => f()); drawAccept(); soft.upd(); };
   document.addEventListener('kirun', upd);
   const p = dlg('Korrektur', h('div', {}, h('div', { class: 'kibar kislot', hidden: true }), h('h3', { class: 'sec' }, 'Von Korrifix vorkorrigieren lassen'), runBox,
     h('p', { class: 'hint' }, 'Während Korrifix prüft, lässt sich dieses Fenster schließen und im Pultbuch weiterarbeiten. Das Pultbuch selbst bitte offen lassen.'),
-    h('h3', { class: 'sec low' }, 'Punkte und Noten übernehmen'), acceptBox), [{ label: 'Schließen', value: null }]);
+    soft, h('h3', { class: 'sec low' }, 'Punkte und Noten übernehmen'), acceptBox), [{ label: 'Schließen', value: null }]);
   kiDraw();
   p.then(() => document.removeEventListener('kirun', upd));
   return p;
@@ -7290,6 +7386,12 @@ async function fetchCorrections(cls, tab) {
     }) : [h('p', { class: 'hint' }, 'Keine offenen Vorschläge.')]));
   };
   drawAccept();
+  const soft = softBox(cls, tab, async (col, ids, list, say) => {
+    if (!await maskDialog(cls, tab, col, list)) return;
+    say('Wird übergeben …');
+    const n = await orderCorrection(cls, tab, col, say, { ids, sids: list.map(s => s.id) });
+    say(n + ' Arbeiten übergeben. Korrifix sucht am Laptop nach Teilpunkten; danach hier unten „Holen“.');
+  });
   // Nur Testseite: Vergleichslauf. Korrifix prüft alle gescannten Arbeiten einer Leistung noch einmal und legt das Ergebnis
   // als eigene Datei in die OneDrive (Ordner „Korrifix-Vergleich“, nur Kürzel S1 …). Vorschläge, Punkte und Noten bleiben unberührt.
   const cmpBox = h('div', {});
@@ -7356,7 +7458,7 @@ async function fetchCorrections(cls, tab) {
       h('div', { style: 'display:grid;gap:8px;margin:8px 0' }, way, code, runs),
       ...(rows.length ? rows : [h('p', { class: 'hint' }, 'Keine Leistung mit Scans und Erwartungshorizont.')]));
   }
-  const p = dlg('Korrektur', h('div', {}, h('h3', { class: 'sec' }, 'Korrektur anstoßen'), orderBox,
+  const p = dlg('Korrektur', h('div', {}, h('h3', { class: 'sec' }, 'Korrektur anstoßen'), orderBox, soft,
     h('h3', { class: 'sec low' }, 'Ergebnisse holen'), msg, box,
     h('h3', { class: 'sec low' }, 'Punkte und Noten übernehmen'), acceptBox, cmpBox), [{ label: 'Schließen', value: null }]);
   try {
@@ -7379,7 +7481,7 @@ async function fetchCorrections(cls, tab) {
       const btn = h('button', { type: 'button', class: 'primary', disabled: !(j.cls && j.tab) }, 'Holen');
       btn.addEventListener('click', async () => {
         btn.disabled = true;
-        try { st.textContent = await importCorrection(j, t => { st.textContent = t; }); btn.textContent = '✓'; drawAccept(); }
+        try { st.textContent = await importCorrection(j, t => { st.textContent = t; }); btn.textContent = '✓'; drawAccept(); soft.upd(); }
         catch (e) { st.textContent = 'Fehler: ' + e.message; btn.disabled = false; }
       });
       return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, what), h('br'), j.job.abschluss ? 'Erwartungshorizont aus „Leistung erstellen“' : (j.job.schueler || []).length + ' Arbeiten', h('br'), st), btn);
@@ -7447,12 +7549,13 @@ async function importCorrection(j, progress) {
       for (const [id, o] of Object.entries(s.k.pos || {})) { const q = place(o); if (q) k.pos[id] = q; }
       // Haken / f / ff je Teilantwort: { seite, x, y, t: 'r' (richtig) | 'f' (falsch) | 'ff' (Folgefehler), richtig?: Text daneben }
       // oder t: 'leer' = nichts eingetragen, Feld mit { x, y (oben links), w, h } → schräger Strich
-      k.m = (s.k.m || []).map(e => { const q = place(e); if (q && e.t === 'leer') return emptyMark(q, e); return q && Object.assign({ pg: q.pg, x: q.x, y: q.y, t: ['f', 'ff', 'q'].includes(e.t) ? e.t : 'r' }, e.richtig ? { c: String(e.richtig) } : {}); }).filter(Boolean);
+      k.m = (s.k.m || []).map(e => { const q = place(e); const a = e.aufgabe && col.exam.tasks.some(t => t.id === e.aufgabe) ? { a: e.aufgabe } : {}; if (q && e.t === 'leer') return Object.assign(emptyMark(q, e), a); return q && Object.assign({ pg: q.pg, x: q.x, y: q.y, t: ['f', 'ff', 'q'].includes(e.t) ? e.t : 'r' }, a, e.richtig ? { c: String(e.richtig) } : {}); }).filter(Boolean);
       // Rechtschreibfehler: { seite, x, y (Anfang des Wortes auf der Grundlinie), w, h, falsch, richtig }
       k.r = (s.k.r || []).map(e => { const q = place(e); return q && { id: uid(), pg: q.pg, x: q.x, y: q.y,
         w: Math.max(0.01, Math.min(0.9, +e.w || 0.12)), h: Math.max(0.005, Math.min(0.1, +e.h || 0.02)), f: String(e.falsch || ''), c: String(e.richtig || '') }; }).filter(Boolean);
       examTidy(col.exam, k);
-      setCell(tab, st.id, col.id + ':k', k);
+      const was = (getCell(tab, st.id, col.id + ':k') || {}).v;
+      setCell(tab, st.id, col.id + ':k', Array.isArray(job.teilpunkte) && was && was.p ? examSoftMerge(col.exam, was, k, job.teilpunkte, nowIso()) : k);
     }
     save();
   }
