@@ -301,6 +301,7 @@ body.haskibar { padding-bottom: 130px; }
 .ratebad { color: #c8102e; font-weight: 600; font-size: 14px; }
 .rate .seg button { min-height: 40px; }
 .ratefocus { margin: 12px 0; } .ratefocus summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.ratehelp { border-top: 2px solid var(--line); margin-top: 14px; padding-top: 12px; } .ratehelp h2 { margin: 0; font-size: 19px; }
 .ratetask { border-top: 1px solid var(--line); padding: 6px 0; } .ratetask .exrow { flex-wrap: wrap; }
 .ratepts { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; } .ratepts button { width: 40px; height: 40px; padding: 0; font-size: 18px; } .ratepts b { min-width: 4em; text-align: center; }
 @media (max-width: 520px) { .raterow { flex-wrap: wrap; } .raterow .grow, .raterow button { flex: 1 1 100%; } }
@@ -5946,7 +5947,8 @@ function examDialog(cls, tab, st, col) {
    Vorgabe der Lehrkraft (19.12.2026): Korrifix korrigiert einmal akribisch und nennt je Aufgabe drei Punktwerte
    (k.l = { aufgabenId: [hart, mittel, weich] }, bezogen auf die Höchstpunkte k.lx). Danach wählt die Lehrkraft:
    1. die Strenge für alle (col.st = 'h' | 'm' | 'w', ohne Angabe hart), 2. den Fokus auf einzelne Aufgaben (eigene Strenge
-   col.fk = { aufgabenId: … }, andere Höchstpunkte), 3. eine Zusatzaufgabe (task.zus). Von Hand geänderte Punkte und Noten bleiben. */
+   col.fk = { aufgabenId: … }). Reicht auch „weich“ nicht, kommt „Noten verbessern“: Zusatzaufgabe (task.zus), Notenschlüssel
+   senken (nur allgemeine Leistungen) oder Aufgaben anders gewichten (nur Klassenarbeiten). Von Hand geänderte Punkte und Noten bleiben. */
 const LEVELS = [['h', 'Hart'], ['m', 'Mittel'], ['w', 'Weich']];
 const examLevelOf = (cfg, id) => (cfg.fk && cfg.fk[id]) || cfg.st || 'h';
 const examLevelPts = (t, k, n) => Math.round(k.l[t.id][n] * (k.lx && k.lx[t.id] ? (+t.max || 0) / k.lx[t.id] : 1) * 4) / 4;
@@ -5989,7 +5991,35 @@ async function rateDialog(cls, tab, col) {
     return { gs, n: ok.length, cnt, avg, low, bad: ok.length > 0 && (avg >= 4 || low / ok.length > 0.3) };
   };
   const box = h('div', { class: 'rate' });
-  let focus = Object.keys(cfg.fk).length > 0, extra = null;   // aufgeklappt? (extra = null: von selbst, erst bei „weich“)
+  const isKA = /arbeit|klausur/i.test(((tab.categories || []).find(c => c.id === col.catId) || {}).name || '');
+  if (!ex.key) ex.key = EXAM_KEY.slice();
+  const key0 = ex.key.slice();
+  let focus = Object.keys(cfg.fk).length > 0, help = false, drop = 0;   // help: „Noten verbessern“ bleibt offen, sobald es nötig war; drop: Grenzen um so viele Prozentpunkte gesenkt
+  const lower = n => key0.map(v => Math.max(0, v - n));
+  const isBad = gs => { const l = gs.filter(g => +g[0] >= 5).length; return gs.length > 0 && (gs.reduce((a, g) => a + gradeVal(g), 0) / gs.length >= 4 || l / gs.length > 0.3); };
+  /* Gewichtung vorschlagen: je 0,5 Punkte von einer Aufgabe zur anderen (Gesamtpunkte gleich, jede Aufgabe halb bis anderthalbfach),
+     immer der Schritt, der am meisten hilft, bis das Ergebnis nicht mehr schlecht ist. Gibt die neuen Höchstpunkte zurück. */
+  const weigh = () => {
+    const T = ex.tasks, base = T.map(t => +t.max || 0), o = ex0.tasks.map(t => +t.max || 0), cur = base.slice();
+    const pts = rows.map(r => { const x = examLevelCalc(ex0, ex, cfg, r.k, r.d), p = (has(x.d.p) ? x.d : x.k || { p: {} }).p || {}; return T.map(t => p[t.id] || 0); });
+    const full = T.reduce((a, t) => a + (t.zus ? 0 : +t.max || 0), 0) || 1;
+    const rate = c => {
+      let sum = 0; const gs = pts.map(p => { const s = p.reduce((a, v, i) => a + (base[i] ? Math.round(v * c[i] / base[i] * 4) / 4 : 0), 0); sum += s / full; return examGrade({ ...ex, tasks: T.map((t, i) => ({ ...t, max: c[i] })) }, s); }).filter(Boolean);
+      return { bad: isBad(gs), v: gs.filter(g => +g[0] >= 5).length * 10 + gs.reduce((a, g) => a + gradeVal(g), 0) / (gs.length || 1) - sum / (pts.length || 1) * 0.01 };
+    };
+    let now = rate(cur);
+    for (let n = 0; n < 60 && now.bad; n++) {
+      let best = null;
+      T.forEach((a, i) => T.forEach((b, j) => {
+        if (i === j || a.zus || b.zus || cur[i] + 0.5 > o[i] * 1.5 + 1e-9 || cur[j] - 0.5 < Math.max(0.5, o[j] * 0.5) - 1e-9) return;
+        const c = cur.slice(); c[i] += 0.5; c[j] -= 0.5; const r = rate(c); if (!best || r.v < best.r.v - 1e-9) best = { c, r };
+      }));
+      if (!best || best.r.v >= now.v - 1e-9) break;
+      best.c.forEach((v, i) => { cur[i] = v; }); now = best.r;
+    }
+    return cur;
+  };
+
   const seg = (val, set, names, label) => h('div', { class: 'seg', role: 'group', 'aria-label': label }, names.map(([v, n]) =>
     h('button', { type: 'button', class: val === v ? 'active' : '', 'aria-pressed': String(val === v), onclick: () => { set(v); draw(); } }, n)));
   const effect = (a, b) => '5 und 6: ' + a.low + ' → ' + b.low + ' · Schnitt ' + fmtNum(a.avg) + ' → ' + fmtNum(b.avg);
@@ -5998,9 +6028,37 @@ async function rateDialog(cls, tab, col) {
     const num = g => g ? gradeVal(g) : 0, ch = s.gs.filter((g, i) => g !== was[i]).length, worse = s.gs.filter((g, i) => num(g) > num(was[i])).length;
     const quote = t => { let a = 0, b = 0; rows.forEach(r => { const x = examLevelCalc(ex0, ex, cfg, r.k, r.d), p = has(x.d.p) ? x.d : x.k; if (p && p.p[t.id] != null) { a += p.p[t.id]; b += examTaskMax(ex, t, p.lv ? p.lv[t.id] : null); } }); return b ? Math.round(a / b * 100) + ' %' : '–'; };
     const zus = ex.tasks.filter(t => t.zus), open = ex.tasks.filter(t => !t.zus);
-    const tips = s.bad && open.length > 1 ? open.map(t => ({ t, s: stat(withZ(t.id), cfg) })).filter(x => x.s.low < s.low || x.s.avg < s.avg - 0.005).sort((a, b) => a.s.low - b.s.low || a.s.avg - b.s.avg).slice(0, 3) : [];
+    const turned = zus.length > 0 || drop > 0 || ex.tasks.some((t, i) => t.max !== ex0.tasks[i].max);
+    if (s.bad && (cfg.st === 'w' || !withL)) help = true;
+    const show = turned || (help && (cfg.st === 'w' || !withL));   // erst wenn auch „weich“ nicht reicht
+    const tips = show && s.bad && open.length > 1 ? open.map(t => ({ t, s: stat(withZ(t.id), cfg) })).filter(x => x.s.low < s.low || x.s.avg < s.avg - 0.005).sort((a, b) => a.s.low - b.s.low || a.s.avg - b.s.avg).slice(0, 3) : [];
     const other = h('select', { 'aria-label': 'Andere Aufgabe als Zusatzaufgabe', onchange: e => { const t = ex.tasks.find(x => x.id === e.target.value); if (t) { t.zus = true; draw(); } } },
       h('option', { value: '' }, 'Andere Aufgabe wählen …'), open.filter(t => !tips.some(x => x.t === t)).map(t => h('option', { value: t.id }, t.name)));
+    const pts = v => h('span', { class: 'ratepts' }, v);
+    // Weg 2: Notenschlüssel senken (allgemeine Leistungen)
+    let keyTip = null;
+    if (show && !isKA && s.bad) for (let n = drop + 1; n <= 40 && !keyTip; n++) { const x = stat({ ...ex, key: lower(n) }, cfg); if (!x.bad) keyTip = { n, s: x }; }
+    const setDrop = n => { drop = n; ex.key = lower(n); draw(); };
+    const keyWay = () => [h('h3', { class: 'sec low' }, 'Notenschlüssel verschieben'),
+      h('div', { class: 'exrow' }, h('span', { class: 'grow' }, 'Alle Grenzen senken um'), pts([
+        h('button', { type: 'button', 'aria-label': 'Grenzen weniger senken', disabled: !drop, onclick: () => setDrop(drop - 1) }, '−'), h('b', {}, drop + ' %'),
+        h('button', { type: 'button', 'aria-label': 'Grenzen weiter senken', disabled: drop >= 40, onclick: () => setDrop(drop + 1) }, '+')])),
+      h('p', { class: 'hint' }, ex.key.map((v, i) => (i + 1) + ' ab ' + fmtP(v) + ' %').join(' · ')),
+      keyTip ? h('div', { class: 'exrow' }, h('span', { class: 'grow' }, h('b', {}, 'Um ' + keyTip.n + ' % senken'), h('span', { class: 'hint' }, ' Vorschlag'), h('br'), h('span', { class: 'hint' }, effect(s, keyTip.s))), h('button', { type: 'button', onclick: () => setDrop(keyTip.n) }, 'Wählen')) : null];
+    // Weg 3: Aufgaben anders gewichten (Klassenarbeiten; bei Stufen nicht, dort hängen die Punkte an der Stufe)
+    let wTip = null;
+    if (show && isKA && !LV && s.bad && open.length > 1) {
+      const c = weigh(), e = { ...ex, tasks: ex.tasks.map((t, i) => ({ ...t, max: c[i] })) };
+      if (c.some((v, i) => v !== ex.tasks[i].max)) { const x = stat(e, cfg); if (x.low < s.low || x.avg < s.avg - 0.005) wTip = { c, s: x }; }
+    }
+    const weighWay = () => [h('h3', { class: 'sec low' }, 'Aufgaben anders gewichten'),
+      h('p', { class: 'hint' }, 'Eine Aufgabe bringt mehr Punkte, eine andere weniger. Die Punkte der Schüler werden anteilig umgerechnet; dabei können einzelne auch schlechter werden.'),
+      wTip ? h('div', { class: 'exrow' }, h('span', { class: 'grow' }, h('b', {}, ex.tasks.map((t, i) => wTip.c[i] !== t.max ? t.name + ' ' + fmtP(t.max) + ' → ' + fmtP(wTip.c[i]) : '').filter(Boolean).join(', ')), h('span', { class: 'hint' }, ' Vorschlag'), h('br'), h('span', { class: 'hint' }, effect(s, wTip.s))),
+        h('button', { type: 'button', onclick: () => { ex.tasks.forEach((t, i) => { t.max = wTip.c[i]; }); draw(); } }, 'Wählen')) : null,
+      ...ex.tasks.map(t => h('div', { class: 'exrow' }, h('span', { class: 'grow' }, t.name), pts([
+        h('button', { type: 'button', 'aria-label': t.name + ': weniger Punkte', disabled: t.max <= 0.5, onclick: () => { t.max = Math.max(0.5, t.max - 0.5); draw(); } }, '−'), h('b', {}, fmtP(t.max) + ' P.'),
+        h('button', { type: 'button', 'aria-label': t.name + ': mehr Punkte', onclick: () => { t.max += 0.5; draw(); } }, '+')]))),
+      h('p', { class: 'hint' }, 'Gesamt: ' + fmtP(examMax(ex)) + ' Punkte' + (examMax(ex) !== examMax(ex0) ? ' (vorher ' + fmtP(examMax(ex0)) + ')' : ''))];
     box.replaceChildren(...[
       h('div', { class: 'exspiegel' }, h('div', { class: 'spbars' }, s.cnt.map((c, i) => h('div', { class: 'spbar' + (i >= 4 ? ' low' : '') },
         h('span', { class: 'spn' }, String(c)), h('span', { class: 'spcol', style: 'height:' + Math.round(c / top * 60) + 'px' }), h('b', {}, String(i + 1))))),
@@ -6009,20 +6067,20 @@ async function rateDialog(cls, tab, col) {
       h('h3', { class: 'sec' }, 'Wie streng?'),
       withL ? seg(cfg.st, v => { cfg.st = v; }, LEVELS, 'Strenge') : h('p', { class: 'hint' }, 'Diese Arbeiten wurden vor der Auswahl hart, mittel, weich korrigiert. Dafür bitte noch einmal von Korrifix prüfen lassen.'),
       withL ? h('p', { class: 'hint' }, { h: 'Punkte nur für ganz richtige Antworten.', m: 'Dazu Punkte für richtige Teilschritte, richtige Achsen und Folgefehler.', w: 'Dazu Punkte für richtige Ansätze und ungenaue Antworten, kleine Formfehler kosten nichts.' }[cfg.st] + (withL < rows.length ? ' Bei ' + (rows.length - withL) + ' Arbeiten ohne die drei Werte ändert sich nichts.' : '')) : null,
-      h('details', { class: 'ratefocus', open: focus, ontoggle: e => { focus = e.target.open; } }, h('summary', {}, 'Fokus auf eine Aufgabe'),
-        h('p', { class: 'hint' }, 'Einzelne Aufgaben weicher oder härter werten' + (LV ? '.' : ' oder mit mehr oder weniger Punkten gewichten. Die Punkte der Schüler werden anteilig umgerechnet.')),
+      !withL ? null : h('details', { class: 'ratefocus', open: focus, ontoggle: e => { focus = e.target.open; } }, h('summary', {}, 'Fokus auf eine Aufgabe'),
+        h('p', { class: 'hint' }, 'Einzelne Aufgaben weicher oder härter werten als den Rest.'),
         ex.tasks.map(t => h('div', { class: 'ratetask' }, h('div', { class: 'exrow' }, h('b', { class: 'grow' }, t.name, t.zus ? h('span', { class: 'hint' }, ' Zusatzaufgabe') : null), h('span', { class: 'hint' }, quote(t) + ' erreicht')),
-          h('div', { class: 'exrow' }, withL ? seg(examLevelOf(cfg, t.id), v => { if (v === cfg.st) delete cfg.fk[t.id]; else cfg.fk[t.id] = v; }, LEVELS, 'Strenge ' + t.name) : null, h('span', { class: 'grow' }),
-            LV ? null : h('span', { class: 'ratepts' },
-              h('button', { type: 'button', 'aria-label': t.name + ': weniger Punkte', disabled: t.max <= 0.5, onclick: () => { t.max = Math.max(0.5, t.max - 0.5); draw(); } }, '−'), h('b', {}, fmtP(t.max) + ' P.'),
-              h('button', { type: 'button', 'aria-label': t.name + ': mehr Punkte', onclick: () => { t.max += 0.5; draw(); } }, '+'))))),
-        h('p', { class: 'hint' }, 'Gesamt: ' + fmtP(examMax(ex)) + ' Punkte' + (examMax(ex) !== examMax(ex0) ? ' (vorher ' + fmtP(examMax(ex0)) + ')' : ''))),
-      zus.length || s.bad ? h('details', { class: 'ratefocus', open: extra == null ? zus.length > 0 || cfg.st === 'w' || !withL : extra }, h('summary', { onclick: e => { extra = !e.target.parentNode.open; } }, 'Wenn das nicht reicht: Zusatzaufgabe'),
-      h('p', { class: 'hint' }, 'Sie zählt nicht zur Gesamtpunktzahl, erreichte Punkte kommen obendrauf. So wird niemand schlechter.'),
-      ...zus.map(t => h('div', { class: 'exrow' }, h('b', { class: 'grow' }, t.name), h('button', { type: 'button', onclick: () => { delete t.zus; draw(); } }, 'Zurücknehmen'))),
-      ...tips.map((x, i) => h('div', { class: 'exrow' }, h('span', { class: 'grow' }, h('b', {}, x.t.name), i ? null : h('span', { class: 'hint' }, ' Vorschlag'), h('br'), h('span', { class: 'hint' }, effect(s, x.s))),
-        h('button', { type: 'button', onclick: () => { x.t.zus = true; draw(); } }, 'Wählen'))),
-      s.bad && open.length > 1 && other.options.length > 1 ? h('div', { class: 'exrow' }, other) : null) : null
+          h('div', { class: 'exrow' }, seg(examLevelOf(cfg, t.id), v => { if (v === cfg.st) delete cfg.fk[t.id]; else cfg.fk[t.id] = v; }, LEVELS, 'Strenge ' + t.name))))),
+      s.bad && !show && withL ? h('p', { class: 'hint' }, 'Ist das Ergebnis auch bei „Weich“ noch schlecht, erscheint hier „Noten verbessern“.') : null,
+      ...(!show ? [] : [h('div', { class: 'ratehelp' }, ...[
+        h('h2', {}, 'Noten verbessern'),
+        h('h3', { class: 'sec low' }, 'Zusatzaufgabe'),
+        h('p', { class: 'hint' }, 'Sie zählt nicht zur Gesamtpunktzahl, erreichte Punkte kommen obendrauf. So wird niemand schlechter.'),
+        ...zus.map(t => h('div', { class: 'exrow' }, h('b', { class: 'grow' }, t.name), h('button', { type: 'button', onclick: () => { delete t.zus; draw(); } }, 'Zurücknehmen'))),
+        ...tips.map((x, i) => h('div', { class: 'exrow' }, h('span', { class: 'grow' }, h('b', {}, x.t.name), i ? null : h('span', { class: 'hint' }, ' Vorschlag'), h('br'), h('span', { class: 'hint' }, effect(s, x.s))),
+          h('button', { type: 'button', onclick: () => { x.t.zus = true; draw(); } }, 'Wählen'))),
+        s.bad && open.length > 1 && other.options.length > 1 ? h('div', { class: 'exrow' }, other) : null,
+        ...(isKA ? LV ? [] : weighWay() : keyWay())].filter(Boolean))])
     ].filter(Boolean));
   };
   draw();
@@ -6030,7 +6088,7 @@ async function rateDialog(cls, tab, col) {
   if (r !== 'ok') return false;
   // Der Abgleich kann den Stand inzwischen ausgetauscht haben: neu suchen und mit den aktuellen Werten rechnen
   const now = relook(cls.id, tab.id), c2 = now && now.tab.columns.find(c => c.id === col.id);
-  if (!c2 || !c2.exam || JSON.stringify(c2.exam.tasks.map(t => [t.id, t.max])) !== JSON.stringify(ex0.tasks.map(t => [t.id, t.max]))) { alert('Die Leistung wurde inzwischen auf einem anderen Gerät geändert. Bitte das Fenster noch einmal öffnen.'); return false; }
+  if (!c2 || !c2.exam || JSON.stringify([c2.exam.key, c2.exam.tasks.map(t => [t.id, t.max])]) !== JSON.stringify([ex0.key, ex0.tasks.map(t => [t.id, t.max])])) { alert('Die Leistung wurde inzwischen auf einem anderen Gerät geändert. Bitte das Fenster noch einmal öffnen.'); return false; }
   const T = now.tab, back = { exam: examCopy(c2.exam), st: c2.st, fk: c2.fk, cells: [] }; let ng = 0;
   for (const st of now.cls.students) {
     const kc = getCell(T, st.id, c2.id + ':k'), pc = getCell(T, st.id, c2.id + ':p'), cg = getCell(T, st.id, c2.id);
@@ -6044,6 +6102,7 @@ async function rateDialog(cls, tab, col) {
     put(':k', kc, x.k); put(':p', pc, x.d);
   }
   c2.exam.tasks = c2.exam.tasks.map((t, i) => { const n = { ...t, max: ex.tasks[i].max }; if (ex.tasks[i].zus) n.zus = true; else delete n.zus; return n; });
+  if (drop) c2.exam.key = ex.key.slice();
   c2.st = cfg.st; c2.fk = Object.fromEntries(Object.entries(cfg.fk).filter(([, v]) => v !== cfg.st)); c2.m = nowIso();
   save(); render();
   undoBar('Bewertung übernommen' + (ng ? ', ' + ng + (ng === 1 ? ' Note' : ' Noten') + ' geändert' : ''), () => {
