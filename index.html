@@ -233,6 +233,9 @@ thead th.name { position: relative; z-index: 3; }
 .headdock .hq { position: absolute; z-index: 5; left: -2px; top: 0; bottom: 0; width: 34px; box-sizing: border-box; background: var(--head); border-right: 1px solid var(--line); border-bottom: 2px solid var(--line); opacity: 0; pointer-events: none; }
 /* Auf Touch-Geräten schiebt nur das eigene Wischen (rastet spaltenweise ein), nicht das eingebaute Scrollen */
 @media (hover: none) and (pointer: coarse) { .scroll.nav { overflow-x: hidden; } }
+/* Maus: breite Tabelle am Kopf anfassen und seitlich ziehen */
+@media (hover: hover) and (pointer: fine) { .scroll.nav.xwide thead th, .headdock.on th { cursor: grab; } }
+body.dragx, body.dragx * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
 th .colbtn { border: none; background: transparent; padding: 3px 6px; font-weight: 600; display: block; width: 100%; border-radius: 8px; }
 th .colbtn:hover { background: var(--soft); }
 th .colbtn small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
@@ -2914,6 +2917,25 @@ function tableNav(sc, key) {
     el.addEventListener('pointermove', e => { if (g && g.src === 'p' && e.pointerType === 'pen') move(e.clientX, e.clientY, null); });
     el.addEventListener('pointerup', e => { if (g && g.src === 'p' && e.pointerType === 'pen') finish(false); });
     el.addEventListener('pointercancel', e => { if (g && g.src === 'p' && e.pointerType === 'pen') finish(true); });
+    // Maus am Laptop (Wunsch der Lehrkraft, 19.12.2026): Tabelle mit gedrückter linker Taste seitlich ziehen, rastet wie beim Wischen ein
+    el.addEventListener('pointerdown', e => {
+      if (e.pointerType !== 'mouse' || e.button !== 0 || g || !sc.classList.contains('xwide')) return;
+      const fld = e.target.closest('input, textarea, select, [contenteditable="true"]');
+      if (fld && (fld === document.activeElement || fld.tagName === 'SELECT')) return;   // im Feld, in dem gerade geschrieben wird, markiert die Maus wie gewohnt
+      start('m', e.clientX, e.clientY);
+      const mv = e2 => {
+        if (!g || g.src !== 'm') return;
+        move(e2.clientX, e2.clientY, null);
+        if (g.dir === 'x' && !document.body.classList.contains('dragx')) { document.body.classList.add('dragx'); const s = window.getSelection && getSelection(); if (s) s.removeAllRanges(); if (fld && fld === document.activeElement) fld.blur();
+          const hold = e.target.closest('.hold'); if (hold) hold.dispatchEvent(new Event('pointerleave')); }   // langes Drücken abbrechen: der Knopf wandert mit der Maus mit
+      };
+      const up = ev => {
+        removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+        document.body.classList.remove('dragx');
+        if (g && g.src === 'm') finish(ev.type === 'pointercancel');
+      };
+      addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+    });
   }
   requestAnimationFrame(() => {
     sc.classList.toggle('xwide', sc.scrollWidth > sc.clientWidth + 2);
