@@ -4362,8 +4362,16 @@ async function editExam(tab, col, draft) {
   // Klassenarbeiten: Der Notenschlüssel bleibt fest; zum Ausgleich werden die Aufgaben neu gewichtet.
   // ex._rew = { aufgabenId: [alte Höchstpunkte, neue Höchstpunkte] }; die Schülerpunkte werden anteilig umgerechnet.
   const isKA = /arbeit|klausur/i.test(((tab.categories || []).find(c => c.id === col.catId) || {}).name || '');
-  const rawPts = () => (cls ? cls.students : []).map(st => {
+  // Wie streng (hart, mittel, weich)? Auch hier wählbar (Wunsch der Lehrkraft, 19.12.2026). Wirkt erst mit dem Haken.
+  const lvStart = col.st || 'h';
+  let lv = ex._st || lvStart;
+  const lvCalc = (k, d) => examLevelCalc(col.exam, col.exam, { st: lv, fk: col.fk || {} }, k, d);
+  const lvData = st => {
     const d = examData(tab, st.id, col), k = (getCell(tab, st.id, col.id + ':k') || {}).v;
+    return lv === lvStart || !col.exam || !k || !k.l ? { d, k } : lvCalc(k, d);
+  };
+  const rawPts = () => (cls ? cls.students : []).map(st => {
+    const { d, k } = lvData(st);
     return d.p && Object.keys(d.p).length ? d : k && k.p ? k : null;
   }).filter(Boolean);
   const ptsOf = () => rawPts().map(d => examScale(d, ex._rew).p);
@@ -4391,14 +4399,15 @@ async function editExam(tab, col, draft) {
     return cls.students.map(st => {
       const d = examData(tab, st.id, col), k = (getCell(tab, st.id, col.id + ':k') || {}).v;
       const src = d.p && Object.keys(d.p).length ? d : k && k.p ? k : null, p = src && src.p; if (!p) return null;
-      const og = examGrade(exOpen, examSum(exOpen, { p })), ng = examGrade(exNew, examSum(exNew, examScale(src, ex._rew)));
+      const nw = lvData(st), np = nw.d.p && Object.keys(nw.d.p).length ? nw.d : nw.k;
+      const og = examGrade(exOpen, examSum(exOpen, { p })), ng = examGrade(exNew, examSum(exNew, examScale(np, ex._rew)));
       const cell = getCell(tab, st.id, col.id);
       return og !== ng ? { st, og, ng, entered: cell ? String(cell.v) : null } : null;
     }).filter(Boolean);
   };
   const drawAff = () => {
     const a = affected();
-    affBox.replaceChildren(...(a.length ? [h('p', { class: 'hint' }, 'Betroffen: ' + a.length + (a.length === 1 ? ' Arbeit' : ' Arbeiten') + ' – nach dem Speichern in der Übersicht rot umkreist:'),
+    affBox.replaceChildren(...(a.length ? [h('p', { class: 'hint' }, 'Betroffen: ' + a.length + (a.length === 1 ? ' Arbeit' : ' Arbeiten') + (lv === lvStart ? ' – nach dem Speichern in der Übersicht rot umkreist:' : ' – so sähen die Noten aus:')),
       h('ul', { class: 'exafflist' }, a.map(x => h('li', {}, x.st.name + ': ' + x.og + ' → ' + x.ng + (x.entered && x.entered !== x.og ? ' (eingetragen: ' + x.entered + ')' : ''))))] : []));
   };
   const showSpiegel = () => {
@@ -4414,6 +4423,15 @@ async function editExam(tab, col, draft) {
       h('p', {}, h('b', {}, 'Schnitt ' + fmtNum(sp.avg)), ' · ' + sp.n + ' Arbeiten · Note 5 und 6: ' + sp.low + ' (' + Math.round(sp.low / sp.n * 100) + ' %)'));
   };
   tend.addEventListener('change', showSpiegel);
+  const lvBox = h('div', {});
+  const drawLvSel = () => {
+    if (!col.exam || !cls || !cls.students.some(st => ((getCell(tab, st.id, col.id + ':k') || {}).v || {}).l)) return;
+    lvBox.replaceChildren(h('h3', { class: 'sec low' }, 'Wie streng?'),
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Strenge' }, LEVELS.map(([v, n]) => h('button', { type: 'button', class: lv === v ? 'active' : '', 'aria-pressed': String(lv === v),
+        onclick: () => { lv = v; drawLvSel(); showSpiegel(); } }, n))),
+      h('p', { class: 'hint' }, 'Gilt für alle Arbeiten dieser Leistung. Mit dem Haken ändern sich die Punkte und auch eingetragene errechnete Noten.'));
+  };
+  drawLvSel();
   showSpiegel();
   // Hilfe: alle Grenzen gleichmäßig absenken, bis das Ziel erreicht ist (kleinste nötige Verschiebung).
   const goalType = h('select', {}, h('option', { value: 'avg' }, 'Schnitt höchstens'), h('option', { value: 'low' }, 'Fünfen und Sechsen höchstens'));
@@ -4515,6 +4533,7 @@ async function editExam(tab, col, draft) {
     h('div', { class: 'exkeys' }, keyIns.map((k, i) => h('div', { class: 'exkeyrow' }, h('span', {}, 'Note ' + (i + 1) + ' ab'), sliders[i], k, h('span', {}, '%'), ptsHint[i]))),
     h('p', { class: 'hint' }, 'Darunter: Note 6.'),
     h('label', { class: 'switchrow' }, h('span', {}, 'Mit + und −', h('small', {}, 'Oberes Drittel einer Notenstufe „+“, unteres Drittel „−“')), tend),
+    lvBox,
     h('h3', { class: 'sec low' }, 'Notenspiegel'), spiegel,
     h('div', { class: 'exgoal' }, goalType, goalVal, h('div', { class: 'exrow' }, h('button', { type: 'button', onclick: suggest }, isKA ? 'Aufgaben neu gewichten' : 'Schlüssel vorschlagen'),
       h('button', { type: 'button', onclick: () => {   // zurück auf den Stand beim Öffnen
@@ -4526,14 +4545,33 @@ async function editExam(tab, col, draft) {
       ? 'Bei Klassenarbeiten bleibt der Notenschlüssel fest. Stattdessen werden die Höchstpunkte der Aufgaben verschoben (zuerst bei gleichen Gesamtpunkten, nur wenn nötig ändern sich auch diese etwas) und die Punkte der Schüler anteilig umgerechnet. Eingetragene Noten ändern sich nur mit „Speichern und Noten neu berechnen“.'
       : 'Die Punkte der Schüler bleiben gleich, nur die Notengrenzen verschieben sich. Eingetragene Noten ändern sich nur mit „Speichern und Noten neu berechnen“.')), actions);
   urls.forEach(u => URL.revokeObjectURL(u));
-  if (r === 'hand') { ex.key = keyIns.map((k, i) => numP(k.value) ?? EXAM_KEY[i]); ex.tend = tend.checked; await handDialog(); return editExam(tab, col, ex); }
+  if (r === 'hand') { ex._st = lv; ex.key = keyIns.map((k, i) => numP(k.value) ?? EXAM_KEY[i]); ex.tend = tend.checked; await handDialog(); return editExam(tab, col, ex); }
   const before = ((col.exam && col.exam.sol) || []).map(s => s.name);
+  let lvUndo = null;
   if (!r) { scanForget(ex._added.filter(n => !before.includes(n))); return; }
   if (r === 'del') {
     if (!await confirmDlg('Erwartungshorizont entfernen', 'Erwartungshorizont von „' + col.name + '“ samt Musterlösung entfernen? Eingetragene Noten und Punkte bleiben.')) { scanForget(ex._added); return; }
     scanForget(before.concat(ex._added));
     delete col.exam;
   } else {
+    // Zuerst die gewählte Strenge auf alle Arbeiten anwenden; danach rechnen Schlüssel und Gewichtung darauf weiter.
+    if (lv !== lvStart && col.exam && cls) {
+      const cells = [], st0 = col.st; let ng = 0;
+      for (const st of cls.students) {
+        const kc = getCell(tab, st.id, col.id + ':k'), pc = getCell(tab, st.id, col.id + ':p'), cg = getCell(tab, st.id, col.id);
+        if (!kc || !kc.v || !kc.v.l) continue;
+        const d = examData(tab, st.id, col), x = lvCalc(kc.v, d);
+        const put = (suf, c, v) => { if (c && JSON.stringify(c.v) !== JSON.stringify(v)) { cells.push([st.id, col.id + suf, examCopy(c.v)]); setCell(tab, st.id, col.id + suf, v); } };
+        if (d.p && Object.keys(d.p).length && cg) {   // Note nur, wenn sie noch die errechnete ist
+          const og = examGrade(col.exam, examSum(col.exam, d)), g = examGrade(col.exam, examSum(col.exam, x.d));
+          if (String(cg.v) === og && g && g !== og) { put('', cg, g); ng++; }
+        }
+        put(':k', kc, x.k); put(':p', pc, x.d);
+      }
+      col.st = lv;
+      lvUndo = { text: 'Bewertung übernommen' + (ng ? ', ' + ng + (ng === 1 ? ' Note' : ' Noten') + ' geändert' : ''),
+        run: () => { if (st0) col.st = st0; else delete col.st; col.m = nowIso(); cells.forEach(([sid, key, v]) => setCell(tab, sid, key, v)); } };
+    }
     const key = keyIns.map((k, i) => { const v = numP(k.value); return v == null ? EXAM_KEY[i] : Math.max(0, Math.min(100, v)); });
     for (let i = 1; i < 5; i++) if (key[i] > key[i - 1]) key[i] = key[i - 1];
     const Lsave = examLevels(ex);
@@ -4574,12 +4612,13 @@ async function editExam(tab, col, draft) {
         before.push({ sid: st.id, g: cg.v }); setCell(tab, st.id, col.id, ng); n++;
       }
       col.m = nowIso(); save(); render();
-      undoBar(n + (n === 1 ? ' Note' : ' Noten') + ' nach neuem Schlüssel geändert', () => { before.forEach(b => setCell(tab, b.sid, col.id, b.g)); save(); render(); });
+      undoBar(n + (n === 1 ? ' Note' : ' Noten') + ' nach neuem Schlüssel geändert', () => { before.forEach(b => setCell(tab, b.sid, col.id, b.g)); if (lvUndo) lvUndo.run(); save(); render(); });
       return;
     }
   }
   col.m = nowIso();
   save(); render();
+  if (lvUndo) undoBar(lvUndo.text, () => { lvUndo.run(); save(); render(); });
 }
 
 /* ---------- Handschrift ----------
