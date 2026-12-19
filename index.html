@@ -7684,27 +7684,35 @@ async function fetchCorrections(cls, tab) {
           const put1 = async () => { const r = await fetch(file, { method: 'PUT', headers: { Authorization: 'Bearer ' + await getToken(), 'Content-Type': 'application/json' }, body: JSON.stringify(out, null, 1) }); if (!r.ok) throw await httpError(r); };
           const put = async () => { for (let n = 0; ; n++) { try { return await put1(); } catch (e) { if (n >= 2) throw e; await visibleAgain(); await new Promise(r => setTimeout(r, 2000)); } } };
           try {
-            for (let i = 0; i < list.length; i++) {
+            // Vier Arbeiten gleichzeitig (Wunsch der Lehrkraft, 19.12.2026: nacheinander dauerte es zu lange).
+            const slots = [], head = N > 1 ? 'Lauf ' + run + ' von ' + N + ': ' : '';
+            let next = 0, halt = null, writing = Promise.resolve();
+            const show = () => { st.textContent = head + got + ' von ' + list.length + ' Arbeiten fertig, ' + Math.min(4, list.length - got) + ' werden gerade geprüft …'; };
+            const one = async i => {
               const s = list[i], kz = 'S' + (cls.students.indexOf(s) + 1), t0 = Date.now();
-              st.textContent = (N > 1 ? 'Lauf ' + run + ' von ' + N + ': ' : '') + 'Korrifix prüft ' + kz + ' (' + (i + 1) + ' von ' + list.length + ') …';
               let rec;
               for (let n = 0; n < 4 && !rec; n++) {
                 let hid = document.hidden; const mark = () => { if (document.hidden) hid = true; };
                 document.addEventListener('visibilitychange', mark);
-                try { kiVia = via === 'server' ? 'proxy' : 'direct'; rec = { kuerzel: kz, sekunden: 0, k: await examAskKI(cls, tab, s, col, scanPages(tab, s.id, col.id), key) }; }
+                try { rec = { kuerzel: kz, sekunden: 0, k: await examAskKI(cls, tab, s, col, scanPages(tab, s.id, col.id), key) }; }
                 catch (e) {
                   const busy = /Zu viele/.test(e.message);
-                  if (n < 3 && (busy || hid)) {   // Pultbuch war im Hintergrund oder Korrifix kurz überlastet: warten und dieselbe Arbeit noch einmal
+                  if (!halt && n < 3 && (busy || hid)) {   // Pultbuch war im Hintergrund oder Korrifix kurz überlastet: warten und dieselbe Arbeit noch einmal
                     st.textContent = busy ? 'Korrifix ist kurz überlastet – gleich geht es weiter …' : 'Unterbrochen, weil das Pultbuch im Hintergrund war. Es geht weiter, sobald es wieder offen ist.';
                     await visibleAgain(); await new Promise(r => setTimeout(r, busy ? 20000 : 1500));
                   }
                   else if (/Zugangscode|Zugangsschlüssel|Guthaben|anmelden|Verbindung/.test(e.message)) throw e;
                   else { rec = { kuerzel: kz, fehler: e.message }; bad++; }
-                } finally { kiVia = null; document.removeEventListener('visibilitychange', mark); }
+                } finally { document.removeEventListener('visibilitychange', mark); }
               }
-              rec.sekunden = Math.round((Date.now() - t0) / 1000); out.schueler.push(rec); got++;
-              await put();
-            }
+              rec.sekunden = Math.round((Date.now() - t0) / 1000); slots[i] = rec; got++; show();
+              out.schueler = slots.filter(Boolean);
+              await (writing = writing.catch(() => {}).then(put));   // nie zwei Schreibvorgänge gleichzeitig
+            };
+            const worker = async () => { while (!halt && next < list.length) { try { await one(next++); } catch (e) { halt = halt || e; } } };
+            kiVia = via === 'server' ? 'proxy' : 'direct'; show();
+            try { await Promise.all([worker(), worker(), worker(), worker()]); } finally { kiVia = null; }
+            if (halt) throw halt;
             st.textContent = 'Abgleich am Schluss …';
             try { out.abgleich = await examAlignRun(col, out.schueler, via, key); } catch (e) { out.abgleichFehler = e.message; }
             out.fertig = true; await put(); okRuns++;
