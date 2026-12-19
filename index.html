@@ -5006,8 +5006,8 @@ async function examCall(system, schema, content, key) {
   try { msg = await ask('medium', 16000, 300000); }
   catch (e) {
     if (!/abgeschnitten/.test(e.message)) throw e;
-    // Antwort zu lang (viele Teilaufgaben): noch einmal mit weniger Nachdenken und mehr Platz, ohne dass die Lehrkraft etwas tun muss.
-    msg = await ask('low', 24000, 420000);
+    // Antwort zu lang (viele Teilaufgaben): noch einmal gleich gründlich mit doppelt so viel Platz, ohne dass die Lehrkraft etwas tun muss.
+    msg = await ask('medium', 32000, 600000);
   }
   try { return JSON.parse((msg.content || []).find(b => b.type === 'text').text); } catch (e) { throw new Error('Die Antwort von Korrifix war unvollständig. Bitte noch einmal.'); }
 }
