@@ -4999,9 +4999,16 @@ async function examImage(name, deg, label, rects, keep) {
   return [{ type: 'text', text: label + ':' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: cv.toDataURL('image/jpeg', 0.85).split(',')[1] } }];
 }
 async function examCall(system, schema, content, key) {
-  const msg = await kiPost({ model: 'claude-opus-5-5', max_tokens: 16000, fallbacks: 'default', system,
-    output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
-    messages: [{ role: 'user', content }] }, key, 300000);
+  const ask = (effort, max, ms) => kiPost({ model: 'claude-opus-5-5', max_tokens: max, fallbacks: 'default', system,
+    output_config: { effort, format: { type: 'json_schema', schema } },
+    messages: [{ role: 'user', content }] }, key, ms);
+  let msg;
+  try { msg = await ask('medium', 16000, 300000); }
+  catch (e) {
+    if (!/abgeschnitten/.test(e.message)) throw e;
+    // Antwort zu lang (viele Teilaufgaben): noch einmal mit weniger Nachdenken und mehr Platz, ohne dass die Lehrkraft etwas tun muss.
+    msg = await ask('low', 24000, 420000);
+  }
   try { return JSON.parse((msg.content || []).find(b => b.type === 'text').text); } catch (e) { throw new Error('Die Antwort von Korrifix war unvollständig. Bitte noch einmal.'); }
 }
 /* Schickt Erwartungshorizont, Musterlösung und Seiten an die KI – ohne Namen, die Arbeit heißt nur S1, S2 … */
