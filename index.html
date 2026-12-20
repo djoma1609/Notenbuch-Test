@@ -5490,6 +5490,33 @@ async function batchCollect(cls, tab, col, keyFor, say) {
   }
   return { still, got, bad, align, localErr };
 }
+/* Direkt (sofort): vier Arbeiten gleichzeitig, jede mit demselben Auftrag wie im Sammelauftrag; legt den Vorschlag (:k) sofort ab. */
+async function directRun(cls, tab, col, studs, key, via, say) {
+  let next = 0, got = 0, halt = null;
+  const bad = [];
+  kiVia = via === 'server' ? 'proxy' : 'direct';
+  const one = async st => {
+    const kz = 'S' + (cls.students.indexOf(st) + 1);
+    for (let n = 0; ; n++) {
+      try {
+        const k = await examAskKI(cls, tab, st, col, scanPages(tab, st.id, col.id), key);
+        if (!getCell(tab, st.id, col.id + ':p')) { setCell(tab, st.id, col.id + ':k', k); save(); }
+        got++; say(got + ' von ' + studs.length + ' Arbeiten fertig …');
+        return;
+      } catch (e) {
+        if (/Zu viele/.test(e.message) && n < 3) { await new Promise(r => setTimeout(r, 20000)); continue; }
+        if (/Zugangscode|Zugangsschlüssel|Guthaben|Verbindung/.test(e.message)) throw e;
+        bad.push(kz + ': ' + e.message); return;
+      }
+    }
+  };
+  const worker = async () => { while (!halt && next < studs.length) { try { await one(studs[next++]); } catch (e) { halt = halt || e; } } };
+  try { await Promise.all([worker(), worker(), worker(), worker()]); } finally { kiVia = null; }
+  if (halt) throw new Error(halt.message + (got ? ' (' + got + ' Arbeiten waren schon fertig)' : ''));
+  let align = '';
+  if (got) { say('Abgleich am Schluss …'); try { align = await batchAlign(cls, tab, col, key, via); } catch (e) { align = 'Abgleich nicht geklappt: ' + e.message; } }
+  return { got, bad, align };
+}
 /* Wie bei der direkten Korrektur: Am Schluss gleicht Korrifix die Arbeiten einer Leistung aneinander an (gelb markiert). */
 async function batchAlign(cls, tab, col, key, via) {
   const list = cls.students.map((st, i) => {
@@ -8038,6 +8065,9 @@ async function fetchCorrections(cls, tab) {
   // Nur Testseite: Vergleichslauf. Korrifix prüft alle gescannten Arbeiten einer Leistung noch einmal und legt das Ergebnis
   // als eigene Datei in die OneDrive (Ordner „Korrifix-Vergleich“, nur Kürzel S1 …). Vorschläge, Punkte und Noten bleiben unberührt.
   const cmpBox = h('div', {});
+  // Weg zur Korrektur (Wunsch der Lehrkraft, 21.12.2026): Auf der Testseite wählt die Lehrkraft selbst, Preis und Dauer stehen dabei.
+  const laptopSec = h('div', {}, h('h3', { class: 'sec' }, 'Korrektur anstoßen'), orderBox, h('h3', { class: 'sec low' }, 'Ergebnisse holen'), msg, box);
+  const pickBox = h('div', {}), accessBox = h('div', {}), batchSec = h('div', {}), directSec = h('div', {});
   if (IS_TEST) {
     const CMP_KEY = 'notenbuch.kicmp' + ENV;   // Zugangscode für den Vergleichslauf, nur auf diesem Gerät
     const way = h('select', { 'aria-label': 'Weg zu Korrifix' }, h('option', { value: 'server' }, 'Über den Kollegen-Server (Zugangscode)'), h('option', { value: 'direkt' }, 'Direkt (mein Schlüssel)'));
@@ -8156,17 +8186,69 @@ async function fetchCorrections(cls, tab) {
       return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), st), h('span', { style: 'display:grid;gap:6px' }, send, get));
     });
     setTimeout(() => autos.forEach(f => f()), 0);   // beim Öffnen: nachfragen und Fertiges gleich abholen
-    cmpBox.append(h('h3', { class: 'sec low' }, 'Sammelauftrag (nur Testseite)'),
-      h('p', { class: 'hint' }, 'Alle Arbeiten gehen in einem Paket an Korrifix (halber Preis). Danach darf das Pultbuch zugemacht werden. Das Ergebnis ist meist nach etwa einer Stunde fertig und wird beim nächsten Öffnen dieses Fensters oder mit „Ergebnis abholen“ als Vorschlag abgelegt.'),
-      h('div', { style: 'display:grid;gap:8px;margin:8px 0' }, way, code),
-      ...(batchRows.length ? batchRows : [h('p', { class: 'hint' }, 'Keine Leistung mit Scans und Erwartungshorizont.')]),
+    // Direkt (sofort): vier Arbeiten gleichzeitig, das Fenster bleibt offen; legt die Vorschläge wie die anderen Wege ab.
+    const directRows = cols.filter(c => c.exam && c.exam.tasks.length).map(col => {
+      const st = h('span', { class: 'hint' }), go = h('button', { type: 'button' }, 'Starten');
+      let busy = false, note = '';
+      const show = () => {
+        const open = batchOpen(cls, tab, col);
+        st.textContent = (open.length ? open.length + ' Arbeiten ohne Vorschlag' : 'Keine Arbeit ohne Vorschlag') + (note ? ' · ' + note : '');
+        go.disabled = busy || kiCmp || kiOn || !open.length; go.textContent = open.length ? 'Starten (' + open.length + ')' : 'Starten';
+      };
+      go.addEventListener('click', async () => {
+        const via = way.value, key = keyFor(via), list = batchOpen(cls, tab, col);
+        if (!key) { note = via === 'server' ? 'Bitte zuerst den Zugangscode eintragen.' : 'Auf diesem Gerät ist kein Korrifix-Schlüssel hinterlegt (Einstellungen).'; show(); return; }
+        if (busy || kiOn || kiCmp || !list.length || !await maskDialog(cls, tab, col, list) || busy || kiOn || kiCmp) return;
+        if (via === 'server') { try { localStorage.setItem(CMP_KEY, key); } catch (e) {} }
+        busy = true; kiCmp = true; note = ''; show(); kiAwake(true);
+        try {
+          const r = await directRun(cls, tab, col, batchOpen(cls, tab, col), key, via, t => { note = t; show(); });
+          note = r.got + ' Vorschläge abgelegt' + (r.bad.length ? ' · nicht geklappt: ' + r.bad.join(' · ') : '') + (r.align ? ' · ' + r.align : '');
+          if (r.got && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !reorder) render();
+        } catch (e) { note = e.message; }
+        finally { busy = false; kiCmp = false; kiAwake(false); show(); drawAccept(); rate.upd(); }
+      });
+      show();
+      return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), st), go);
+    });
+    const none = () => h('p', { class: 'hint' }, 'Keine Leistung mit Scans und Erwartungshorizont.');
+    accessBox.append(h('div', { style: 'display:grid;gap:8px;margin:8px 0' }, way, code));
+    batchSec.append(h('h3', { class: 'sec' }, 'Sammelauftrag'),
+      h('p', { class: 'hint' }, 'Alle Arbeiten gehen in einem Paket an Korrifix. Danach darf das Pultbuch zugemacht werden. Das Ergebnis wird beim nächsten Öffnen dieses Fensters oder mit „Ergebnis abholen“ als Vorschlag abgelegt.'),
+      ...(batchRows.length ? batchRows : [none()]));
+    directSec.append(h('h3', { class: 'sec' }, 'Direkt (sofort)'),
+      h('p', { class: 'hint' }, 'Korrifix prüft vier Arbeiten gleichzeitig. Dieses Fenster bitte offen lassen, bis alle fertig sind.'),
+      ...(directRows.length ? directRows : [none()]));
+    // Auswahl mit Preis und Dauer (nur Schätzung, aus der Zahl der Arbeiten ohne Vorschlag; merkt sich den zuletzt benutzten Weg)
+    const WAY_KEY = 'notenbuch.korweg' + ENV;
+    let pick = 'laptop'; try { pick = localStorage.getItem(WAY_KEY) || 'laptop'; } catch (e) {}
+    if (!['batch', 'direkt', 'laptop'].includes(pick)) pick = 'laptop';
+    const dollar = v => 'ca. ' + v.toFixed(2).replace('.', ',') + ' $';
+    const apply = () => {
+      laptopSec.hidden = pick !== 'laptop'; accessBox.hidden = pick === 'laptop'; batchSec.hidden = pick !== 'batch'; directSec.hidden = pick !== 'direkt';
+    };
+    const drawPick = () => {
+      const n = cols.filter(c => c.exam && c.exam.tasks.length).reduce((a, c) => a + batchOpen(cls, tab, c).length, 0);
+      const opts = [
+        { v: 'batch', t: 'Sammelauftrag', d: (n ? dollar(0.16 * n) + ' für ' + n + ' Arbeiten' : 'ca. 0,16 $ je Arbeit') + ' · meist nach etwa 1 Stunde fertig (bis 24 Stunden) · das Pultbuch darf zu' },
+        { v: 'direkt', t: 'Direkt', d: (n ? dollar(0.32 * n) + ' für ' + n + ' Arbeiten' : 'ca. 0,32 $ je Arbeit') + ' · ca. ' + (n ? Math.max(1, Math.ceil(n / 4)) + ' Min' : '1 Min je Arbeit, vier gleichzeitig') + ' · das Fenster muss offen bleiben' },
+        { v: 'laptop', t: 'Laptop', d: 'kein Preis je Arbeit (läuft über das Abo) · der Laptop muss an sein' }];
+      pickBox.replaceChildren(h('h3', { class: 'sec' }, 'Wie soll korrigiert werden?'),
+        ...opts.map(o => {
+          const r = h('input', { type: 'radio', name: 'korweg', value: o.v, checked: pick === o.v });
+          r.addEventListener('change', () => { pick = o.v; try { localStorage.setItem(WAY_KEY, pick); } catch (e) {} apply(); });
+          return h('label', { style: 'display:flex;gap:10px;align-items:flex-start;padding:8px 0;cursor:pointer' }, r, h('span', {}, h('b', {}, o.t), h('br'), h('span', { class: 'hint' }, o.d)));
+        }),
+        h('p', { class: 'hint' }, 'Die Preise sind nur Schätzungen.'));
+    };
+    drawPick(); apply();
+    cmpBox.append(
       h('h3', { class: 'sec low' }, 'Vergleichslauf (nur Testseite)'),
       h('p', { class: 'hint' }, 'Korrifix prüft alle gescannten Arbeiten noch einmal. Das Ergebnis wird nur zum Vergleichen in der OneDrive abgelegt; Vorschläge, Punkte und Noten bleiben, wie sie sind. Dieses Fenster dabei bitte offen lassen.'),
       h('div', { style: 'display:grid;gap:8px;margin:8px 0' }, runs),
       ...(rows.length ? rows : [h('p', { class: 'hint' }, 'Keine Leistung mit Scans und Erwartungshorizont.')]));
   }
-  const p = dlg('Korrektur', h('div', {}, h('h3', { class: 'sec' }, 'Korrektur anstoßen'), orderBox,
-    h('h3', { class: 'sec low' }, 'Ergebnisse holen'), msg, box, rate,
+  const p = dlg('Korrektur', h('div', {}, pickBox, laptopSec, accessBox, batchSec, directSec, rate,
     h('h3', { class: 'sec low' }, 'Punkte und Noten übernehmen'), acceptBox, cmpBox), [{ label: 'Schließen', value: null }]);
   try {
     const token = await getToken();
