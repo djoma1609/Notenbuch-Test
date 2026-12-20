@@ -7821,8 +7821,8 @@ async function fetchCorrections(cls, tab) {
   const cols = tab ? tab.columns.filter(c => c.scan) : [];
   const orderBox = h('div', {}, cols.length ? cols.map(col => {
     const n = cls.students.filter(s => scanPages(tab, s.id, col.id).length).length;
-    const st = h('span', { class: 'hint' }, n + ' von ' + cls.students.length + ' Arbeiten gescannt' + (col.ordered ? ' · angestoßen ' + fmtTs(col.ordered) : ''));
-    const btn = h('button', { type: 'button', class: 'primary', disabled: !n || !col.exam }, 'Anstoßen');
+    const st = h('span', { class: 'hint' }, n + ' von ' + cls.students.length + ' Arbeiten gescannt' + (col.ordered ? ' · ✓ angestoßen ' + fmtTs(col.ordered) : ''));
+    const btn = h('button', { type: 'button', class: col.ordered ? '' : 'primary', disabled: !n || !col.exam, title: col.ordered ? 'Schon angestoßen. Nur nötig, wenn neue Scans dazugekommen sind.' : '' }, col.ordered ? 'Erneut' : 'Anstoßen');
     btn.addEventListener('click', async () => {
       if (!await maskDialog(cls, tab, col, cls.students)) return;
       btn.disabled = true; st.textContent = 'Wird übergeben …';
