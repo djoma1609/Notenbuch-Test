@@ -5284,10 +5284,11 @@ async function examImage(name, deg, label, rects, keep) {
   if (keep) keep.push(cv);   // für das Einrasten (inkMap)
   return [{ type: 'text', text: label + ':' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: cv.toDataURL('image/jpeg', 0.85).split(',')[1] } }];
 }
+/* Der Auftrag an Korrifix – derselbe Baustein für die direkte Korrektur und für den Sammelauftrag (Batch). */
+const examBody = (system, schema, content, effort, max) => ({ model: 'claude-opus-5-5', max_tokens: max, system,
+  output_config: { effort, format: { type: 'json_schema', schema } }, messages: [{ role: 'user', content }] });
 async function examCall(system, schema, content, key) {
-  const ask = (effort, max, ms) => kiPost({ model: 'claude-opus-5-5', max_tokens: max, fallbacks: 'default', system,
-    output_config: { effort, format: { type: 'json_schema', schema } },
-    messages: [{ role: 'user', content }] }, key, ms);
+  const ask = (effort, max, ms) => kiPost(Object.assign(examBody(system, schema, content, effort, max), { fallbacks: 'default' }), key, ms);
   let msg;
   try { msg = await ask('medium', 16000, 300000); }
   catch (e) {
@@ -5342,6 +5343,10 @@ async function examAlign(col, list, key) {
 }
 /* Schickt Erwartungshorizont, Musterlösung und Seiten an die KI – ohne Namen, die Arbeit heißt nur S1, S2 … */
 async function examAskKI(cls, tab, st, col, pages, key) {
+  const { content, cvs } = await examKIContent(cls, tab, st, col, pages);
+  return examKIResult(col, pages, await examCall(EXAM_SYSTEM, EXAM_SCHEMA, content, key), cvs);
+}
+async function examKIContent(cls, tab, st, col, pages) {
   const ex = col.exam, kz = 'S' + (cls.students.indexOf(st) + 1), sol = ex.sol || [], LVs = examLevels(ex);
   const content = [{ type: 'text', text: 'Arbeit von ' + kz + ' – ' + tab.name + ', ' + col.name + '\n\nAufgabenstellung und Hinweise:\n' + (ex.text || '(keine)') +
     (LVs ? '\n\nDifferenzierte Arbeit mit den Stufen ' + LVs.map((l, i) => i + ' = „' + l.name + '“').join(', ') + ' (von leicht nach schwer).' : '') +
@@ -5353,10 +5358,147 @@ async function examAskKI(cls, tab, st, col, pages, key) {
   const cvs = [];
   for (let i = 0; i < pages.length; i++)
     content.push(...await examImage(pages[i].name, pageDeg(tab, st.id, pages[i]), 'Schülerarbeit Seite ' + (i + 1), maskOf(tab, st.id, col).filter(r => r.pg === i), cvs));
-  const raw = await examCall(EXAM_SYSTEM, EXAM_SCHEMA, content, key);
+  return { content, cvs };
+}
+function examKIResult(col, pages, raw, cvs) {
   let inks = null;
   try { inks = {}; pages.forEach((p, i) => { const m = cvs[i] && inkMap(cvs[i]); if (m) inks[p.key] = m; }); } catch (e) { inks = null; }   // Einrasten ist nur eine Hilfe
-  return examLevelK(col, examFromKI(ex, pages, raw, inks));
+  return examLevelK(col, examFromKI(col.exam, pages, raw, inks));
+}
+/* ---------- Sammelauftrag (Batch, nur Testseite) ----------
+   Alle Arbeiten einer Leistung gehen in einem Paket an die Message Batches API (halber Preis, läuft ohne offene App, meist unter
+   einer Stunde). Auftrag, Regeln und Antwortformat sind genau die der direkten Korrektur (examKIContent, EXAM_SYSTEM, EXAM_SCHEMA,
+   examBody, examKIResult). Gemerkt wird je Arbeit die Zelle „<Leistung>:b“ { b: Paket-ID, kz: S1…, at, via, sig, st?: done|bad, err? }
+   (mit Zeitstempel, damit der Abgleich sie zusammenführt). Die Paket-ID wird sofort nach der Antwort gespeichert; „done“ steht erst,
+   wenn der Vorschlag (:k) abgelegt und gespeichert ist. Übernommene Punkte (:p) werden nie angefasst. */
+const BATCH_URL = 'https://api.anthropic.com/v1/messages/batches';
+const batchLive = {};   // zuletzt gemeldeter Stand je Paket (nur im Speicher)
+function batchErr(status, t, via) {
+  return new Error(status === 401 || status === 403 ? (via === 'server' ? 'Der Korrifix-Zugangscode stimmt nicht.' : 'Der Zugangsschlüssel stimmt nicht.') :
+    status === 429 ? 'Zu viele Anfragen – bitte gleich noch einmal.' :
+    status === 402 || /credit/i.test(t) ? 'Das Guthaben für Korrifix ist aufgebraucht.' :
+    status === 413 ? 'Das Paket ist zu groß.' :
+    via === 'server' && status === 400 && /Anfrage war leer|Anfrage war unvollst/.test(t) ? 'Der Kollegen-Server kann noch keine Sammelaufträge. Er muss einmal aktualisiert werden.' :
+    'Korrifix meldet einen Fehler: ' + (t || status));
+}
+/* op: „neu“ (arg = Liste der Aufträge), „status“ / „ergebnis“ (arg = Paket-ID). Gleicher Zugang wie beim Vergleichslauf. */
+async function batchCall(op, arg, key, via) {
+  let res;
+  try {
+    res = via === 'server'
+      ? await fetch(KI_PROXY, { method: 'POST', headers: { 'content-type': 'application/json', 'x-notenbuch-code': key },
+          body: JSON.stringify(op === 'neu' ? { aktion: 'batch-neu', requests: arg } : { aktion: 'batch-' + op, id: arg }) })
+      : await fetch(BATCH_URL + (op === 'neu' ? '' : '/' + encodeURIComponent(arg) + (op === 'ergebnis' ? '/results' : '')), {
+          method: op === 'neu' ? 'POST' : 'GET',
+          headers: Object.assign({ 'x-api-key': key, 'anthropic-version': '2026-10-21', 'anthropic-dangerous-direct-browser-access': 'true' },
+            op === 'neu' ? { 'content-type': 'application/json' } : {}),
+          body: op === 'neu' ? JSON.stringify({ requests: arg }) : undefined });
+  } catch (e) { throw new Error('Keine Verbindung zu Korrifix. Ist das Internet an?'); }
+  let txt = ''; try { txt = await res.text(); } catch (e) {}
+  const lines = via !== 'server' && op === 'ergebnis' && res.ok;   // direkt kommen die Ergebnisse zeilenweise (jsonl)
+  let msg = {};
+  if (!lines) { try { msg = JSON.parse(txt); } catch (e) { msg = {}; } }
+  const status = msg._status || res.status;
+  if (status < 200 || status > 299) throw batchErr(status, (msg.error || {}).message || '', via);
+  if (lines) { try { msg = { results: txt.split('\n').filter(l => l.trim()).map(l => JSON.parse(l)) }; } catch (e) { throw new Error('Die Ergebnisse von Korrifix waren unvollständig. Bitte noch einmal abholen.'); } }
+  return msg;
+}
+const batchCells = (cls, tab, col) => cls.students.map(st => { const c = getCell(tab, st.id, col.id + ':b'); return c && c.v ? { st, v: c.v } : null; }).filter(Boolean);
+const batchWaiting = (cls, tab, col) => batchCells(cls, tab, col).filter(x => !x.v.st);
+/* Arbeiten, die ein neuer Sammelauftrag schicken darf: gescannt, noch ohne Vorschlag und ohne Punkte, nicht schon unterwegs. */
+function batchOpen(cls, tab, col) {
+  const wait = new Set(batchWaiting(cls, tab, col).map(x => x.st.id));
+  return cls.students.filter(s => scanPages(tab, s.id, col.id).length && !kiHas(tab, s.id, col) && !getCell(tab, s.id, col.id + ':p') && !wait.has(s.id));
+}
+async function batchSend(cls, tab, col, studs, key, via, say) {
+  const LIMIT = via === 'server' ? 20e6 : 60e6;   // Größe je Paket (der Server nimmt höchstens 25 MB je Anfrage)
+  let chunk = [], size = 0, sent = 0;
+  const flush = async () => {
+    if (!chunk.length) return;
+    const b = await batchCall('neu', chunk.map(x => x.req), key, via), at = nowIso();
+    for (const x of chunk) setCell(tab, x.st.id, col.id + ':b', { b: b.id, kz: x.kz, at, via, sig: x.sig });
+    save();   // Paket-ID zuerst festhalten
+    sent += chunk.length; chunk = []; size = 0;
+  };
+  for (let i = 0; i < studs.length; i++) {
+    const st = studs[i], pages = scanPages(tab, st.id, col.id), kz = 'S' + (cls.students.indexOf(st) + 1);
+    say('Seiten werden vorbereitet (' + (i + 1) + ' von ' + studs.length + ') …');
+    const { content } = await examKIContent(cls, tab, st, col, pages);
+    const req = { custom_id: kz, params: examBody(EXAM_SYSTEM, EXAM_SCHEMA, content, 'medium', 32000) };
+    const n = JSON.stringify(req).length;
+    if (chunk.length && size + n > LIMIT) { say('Paket wird abgeschickt …'); await flush(); }
+    chunk.push({ st, kz, req, sig: kiSig(tab, st.id, col.id) }); size += n;
+  }
+  say('Paket wird abgeschickt …');
+  await flush();
+  return sent;
+}
+/* Holt fertige Pakete ab und legt die Vorschläge wie die direkte Korrektur ab (Zelle :k). Gibt { still, got, bad, align } zurück. */
+async function batchCollect(cls, tab, col, keyFor, say) {
+  const groups = new Map();
+  for (const x of batchWaiting(cls, tab, col)) { if (!groups.has(x.v.b)) groups.set(x.v.b, []); groups.get(x.v.b).push(x); }
+  let still = 0, got = 0, bad = 0, localErr = '', last = null;
+  for (const [id, list] of groups) {
+    const via = list[0].v.via, key = keyFor(via);
+    if (!key) throw new Error(via === 'server' ? 'Bitte zuerst den Zugangscode eintragen.' : 'Auf diesem Gerät ist kein Korrifix-Schlüssel hinterlegt (Einstellungen).');
+    say('Nachfrage bei Korrifix …');
+    const info = await batchCall('status', id, key, via);
+    batchLive[id] = info;
+    if (info.processing_status !== 'ended') { still += list.length; continue; }
+    const results = (await batchCall('ergebnis', id, key, via)).results || [];
+    for (const x of list) {
+      const out = Object.assign({}, x.v), r = results.find(q => q.custom_id === x.v.kz), rr = r && r.result;
+      say('Ergebnis wird abgelegt: ' + x.v.kz + ' …');
+      try {
+        // Fehler der Antwort selbst: nur diese Arbeit muss noch einmal abgeschickt werden.
+        let msg, raw;
+        try {
+          if (!rr) throw new Error('Keine Antwort im Paket.');
+          if (rr.type === 'expired') throw new Error('Nicht innerhalb von 24 Stunden fertig geworden.');
+          if (rr.type === 'canceled') throw new Error('Abgebrochen.');
+          if (rr.type !== 'succeeded') throw new Error(((rr.error || {}).error || rr.error || {}).message || 'Korrifix konnte diese Arbeit nicht prüfen.');
+          msg = rr.message;
+          if (msg.stop_reason === 'refusal') throw new Error('Korrifix hat diese Arbeit abgelehnt.');
+          if (msg.stop_reason === 'max_tokens') throw new Error('Die Antwort war zu lang und wurde abgeschnitten.');
+          try { raw = JSON.parse((msg.content || []).find(b => b.type === 'text').text); } catch (e) { throw new Error('Die Antwort von Korrifix war unvollständig.'); }
+          if (kiSig(tab, x.st.id, col.id) !== x.v.sig) throw new Error('Die Seiten haben sich seit dem Abschicken geändert.');
+        } catch (e) { out.st = 'bad'; out.err = e.message; delete out.lerr; bad++; setCell(tab, x.st.id, col.id + ':b', out); save(); continue; }
+        // Lokale Arbeit (Seiten laden): Scheitert sie, bleibt die Antwort im Paket und lässt sich noch einmal abholen.
+        const pages = scanPages(tab, x.st.id, col.id), cvs = [];
+        for (let i = 0; i < pages.length; i++) await examImage(pages[i].name, pageDeg(tab, x.st.id, pages[i]), 'Seite', maskOf(tab, x.st.id, col).filter(q => q.pg === i), cvs);
+        const k = examKIResult(col, pages, raw, cvs);
+        if (!getCell(tab, x.st.id, col.id + ':p')) { setCell(tab, x.st.id, col.id + ':k', k); save(); }   // erst ablegen …
+        const u = msg.usage || {}, half = n => (n || 0) / 2;
+        kiCount({ system: EXAM_SYSTEM }, { input_tokens: half(u.input_tokens), cache_creation_input_tokens: half(u.cache_creation_input_tokens),
+          cache_read_input_tokens: half(u.cache_read_input_tokens), output_tokens: half(u.output_tokens) });   // Batch kostet die Hälfte
+        out.st = 'done'; out.end = nowIso(); delete out.err; delete out.lerr; got++;
+        setCell(tab, x.st.id, col.id + ':b', out); save();   // … dann als erledigt markieren
+      } catch (e) {
+        out.lerr = e.message; localErr = e.message; setCell(tab, x.st.id, col.id + ':b', out); save(); still++;
+      }
+    }
+    last = via;
+  }
+  let align = '';
+  if (got && !still && last && !batchWaiting(cls, tab, col).length) {
+    say('Abgleich am Schluss …');
+    try { align = await batchAlign(cls, tab, col, keyFor(last), last); } catch (e) { align = 'Abgleich nicht geklappt: ' + e.message; }
+  }
+  return { still, got, bad, align, localErr };
+}
+/* Wie bei der direkten Korrektur: Am Schluss gleicht Korrifix die Arbeiten einer Leistung aneinander an (gelb markiert). */
+async function batchAlign(cls, tab, col, key, via) {
+  const list = cls.students.map((st, i) => {
+    const c = getCell(tab, st.id, col.id + ':k');
+    return c && c.v && !getCell(tab, st.id, col.id + ':p') ? { kz: 'S' + (i + 1), sid: st.id, k: examCopy(c.v) } : null;
+  }).filter(Boolean);
+  if (list.length < 2) return '';
+  kiVia = via === 'server' ? 'proxy' : 'direct';
+  let done;
+  try { done = await examAlign(col, list, key); } finally { kiVia = null; }
+  for (const x of list) if (done.some(d => d.arbeit === x.kz) && !getCell(tab, x.sid, col.id + ':p')) setCell(tab, x.sid, col.id + ':k', x.k);
+  save();
+  return done.length ? 'Abgleich: ' + done.length + (done.length === 1 ? ' Wert angepasst' : ' Werte angepasst') + ', gelb markiert' : 'Abgleich: nichts zu ändern';
 }
 /* Aus der abgelegten Musterlösung die Aufgaben mit Punkten und Erwartungen herauslesen (nur Vorschlag). */
 const EXAM_READ_SYSTEM = `Du bekommst die Musterlösung bzw. den Erwartungshorizont einer Klausur als Bilder. Lies daraus jede Aufgabe (auch Teilaufgaben wie 1a, 1b einzeln, wenn sie eigene Punkte haben) mit Bezeichnung, Höchstpunkten und erwarteter Lösung ab.
@@ -7949,9 +8091,63 @@ async function fetchCorrections(cls, tab) {
       });
       return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), st), btn);
     });
-    cmpBox.append(h('h3', { class: 'sec low' }, 'Vergleichslauf (nur Testseite)'),
+    // Sammelauftrag (Batch): alle Arbeiten in einem Paket, halber Preis, die App muss danach nicht offen bleiben.
+    const keyFor = via => (via === 'server' ? code.value : (kiConf().key || '')).trim();
+    const autos = [];
+    const batchRows = cols.filter(c => c.exam && c.exam.tasks.length).map(col => {
+      const st = h('span', { class: 'hint' }), send = h('button', { type: 'button' }, 'Abschicken'), get = h('button', { type: 'button' }, 'Ergebnis abholen');
+      let busy = false, note = '';
+      const show = () => {
+        const cells = batchCells(cls, tab, col), wait = cells.filter(x => !x.v.st), bad = cells.filter(x => x.v.st === 'bad'), done = cells.filter(x => x.v.st === 'done');
+        const open = batchOpen(cls, tab, col), parts = [];
+        const packs = [...new Set(wait.map(x => x.v.b))];
+        for (const id of packs) {
+          const list = wait.filter(x => x.v.b === id), live = batchLive[id], c = live && live.request_counts;
+          parts.push('Paket abgeschickt am ' + fmtTs(list[0].v.at) + ', ' + list.length + ' Arbeiten – ' +
+            (live && live.processing_status === 'ended' ? 'fertig, abholen' : 'in Bearbeitung' + (c ? ' (' + (c.succeeded + c.errored + c.canceled + c.expired) + ' von ' + (c.processing + c.succeeded + c.errored + c.canceled + c.expired) + ' fertig)' : '')));
+        }
+        const lerr = wait.find(x => x.v.lerr);
+        if (lerr) parts.push(lerr.v.kz + ': ' + lerr.v.lerr + ' Die Antwort liegt noch bei Korrifix; „Ergebnis abholen“ versucht es noch einmal.');
+        if (done.length) parts.push(done.length + ' Arbeiten abgeholt');
+        if (bad.length) parts.push(bad.length + ' nicht geklappt (' + bad.map(x => x.v.kz + ': ' + x.v.err).join(' · ') + ') – „Abschicken“ schickt nur diese noch einmal');
+        if (!cells.length) parts.push(cls.students.filter(s => scanPages(tab, s.id, col.id).length).length + ' Arbeiten gescannt');
+        st.textContent = parts.join(' · ') + (note ? ' · ' + note : '');
+        send.disabled = busy || kiCmp || !open.length; send.textContent = open.length ? 'Abschicken (' + open.length + ')' : 'Abschicken';
+        get.disabled = busy || kiCmp || !wait.length;
+      };
+      const collect = async auto => {
+        if (busy || kiCmp) return;
+        if (auto && !batchWaiting(cls, tab, col).every(x => keyFor(x.v.via))) return;
+        busy = true; note = ''; show(); kiAwake(true);
+        try {
+          const r = await batchCollect(cls, tab, col, keyFor, t => { note = t; show(); });
+          note = [r.got ? r.got + ' Vorschläge abgelegt' : '', r.still && !r.localErr ? r.still + ' noch in Bearbeitung' : '', r.bad ? r.bad + ' nicht geklappt' : '', r.align].filter(Boolean).join(' · ');
+          if (r.got && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !reorder) render();
+        } catch (e) { note = e.message; }
+        finally { busy = false; kiAwake(false); show(); drawAccept(); rate.upd(); }
+      };
+      send.addEventListener('click', async () => {
+        const via = way.value, key = keyFor(via), list = batchOpen(cls, tab, col);
+        if (!key) { note = via === 'server' ? 'Bitte zuerst den Zugangscode eintragen.' : 'Auf diesem Gerät ist kein Korrifix-Schlüssel hinterlegt (Einstellungen).'; show(); return; }
+        if (busy || kiOn || kiCmp || !list.length || !await maskDialog(cls, tab, col, list) || busy || kiOn || kiCmp) return;
+        if (via === 'server') { try { localStorage.setItem(CMP_KEY, key); } catch (e) {} }
+        busy = true; note = ''; show(); kiAwake(true);
+        try { const n = await batchSend(cls, tab, col, batchOpen(cls, tab, col), key, via, t => { note = t; show(); }); note = n + ' Arbeiten abgeschickt. Das Pultbuch darf jetzt zugemacht werden.'; }
+        catch (e) { note = 'Nicht abgeschickt: ' + e.message; }
+        finally { busy = false; kiAwake(false); show(); }
+      });
+      get.addEventListener('click', () => collect(false));
+      show(); autos.push(() => collect(true));
+      return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), st), h('span', { style: 'display:grid;gap:6px' }, send, get));
+    });
+    setTimeout(() => autos.forEach(f => f()), 0);   // beim Öffnen: nachfragen und Fertiges gleich abholen
+    cmpBox.append(h('h3', { class: 'sec low' }, 'Sammelauftrag (nur Testseite)'),
+      h('p', { class: 'hint' }, 'Alle Arbeiten gehen in einem Paket an Korrifix (halber Preis). Danach darf das Pultbuch zugemacht werden. Das Ergebnis ist meist nach etwa einer Stunde fertig und wird beim nächsten Öffnen dieses Fensters oder mit „Ergebnis abholen“ als Vorschlag abgelegt.'),
+      h('div', { style: 'display:grid;gap:8px;margin:8px 0' }, way, code),
+      ...(batchRows.length ? batchRows : [h('p', { class: 'hint' }, 'Keine Leistung mit Scans und Erwartungshorizont.')]),
+      h('h3', { class: 'sec low' }, 'Vergleichslauf (nur Testseite)'),
       h('p', { class: 'hint' }, 'Korrifix prüft alle gescannten Arbeiten noch einmal. Das Ergebnis wird nur zum Vergleichen in der OneDrive abgelegt; Vorschläge, Punkte und Noten bleiben, wie sie sind. Dieses Fenster dabei bitte offen lassen.'),
-      h('div', { style: 'display:grid;gap:8px;margin:8px 0' }, way, code, runs),
+      h('div', { style: 'display:grid;gap:8px;margin:8px 0' }, runs),
       ...(rows.length ? rows : [h('p', { class: 'hint' }, 'Keine Leistung mit Scans und Erwartungshorizont.')]));
   }
   const p = dlg('Korrektur', h('div', {}, h('h3', { class: 'sec' }, 'Korrektur anstoßen'), orderBox,
