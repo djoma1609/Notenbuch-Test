@@ -5410,9 +5410,9 @@ async function batchCall(op, arg, key, via) {
 const batchCells = (cls, tab, col) => cls.students.map(st => { const c = getCell(tab, st.id, col.id + ':b'); return c && c.v ? { st, v: c.v } : null; }).filter(Boolean);
 const batchWaiting = (cls, tab, col) => batchCells(cls, tab, col).filter(x => !x.v.st);
 /* Arbeiten, die ein neuer Sammelauftrag schicken darf: gescannt, noch ohne Vorschlag und ohne Punkte, nicht schon unterwegs. */
-function batchOpen(cls, tab, col) {
+function batchOpen(cls, tab, col, all) {   // all: auch Arbeiten, die schon einen Vorschlag haben (neu rechnen lassen)
   const wait = new Set(batchWaiting(cls, tab, col).map(x => x.st.id));
-  return cls.students.filter(s => scanPages(tab, s.id, col.id).length && !kiHas(tab, s.id, col) && !getCell(tab, s.id, col.id + ':p') && !wait.has(s.id));
+  return cls.students.filter(s => scanPages(tab, s.id, col.id).length && (all || !kiHas(tab, s.id, col)) && !getCell(tab, s.id, col.id + ':p') && !wait.has(s.id));
 }
 async function batchSend(cls, tab, col, studs, key, via, say) {
   const LIMIT = via === 'server' ? 20e6 : 60e6;   // Größe je Paket (der Server nimmt höchstens 25 MB je Anfrage)
@@ -8140,7 +8140,7 @@ async function fetchCorrections(cls, tab) {
     const keyFor = via => (via === 'server' ? code.value : (kiConf().key || '')).trim();
     const autos = [];
     const batchRows = cols.filter(c => c.exam && c.exam.tasks.length).map(col => {
-      const st = h('span', { class: 'hint' }), send = h('button', { type: 'button' }, 'Abschicken'), get = h('button', { type: 'button' }, 'Ergebnis abholen');
+      const st = h('span', { class: 'hint' }), send = h('button', { type: 'button' }, 'Abschicken'), get = h('button', { type: 'button' }, 'Ergebnis abholen'), again = h('button', { type: 'button', title: 'Schickt auch Arbeiten, die schon einen Vorschlag haben. Der alte Vorschlag wird erst ersetzt, wenn das Ergebnis abgeholt wird.' }, 'Alle erneut');
       let busy = false, note = '';
       const show = () => {
         const cells = batchCells(cls, tab, col), wait = cells.filter(x => !x.v.st), bad = cells.filter(x => x.v.st === 'bad'), done = cells.filter(x => x.v.st === 'done');
@@ -8158,6 +8158,7 @@ async function fetchCorrections(cls, tab) {
         if (!cells.length) parts.push(cls.students.filter(s => scanPages(tab, s.id, col.id).length).length + ' Arbeiten gescannt');
         st.textContent = parts.join(' · ') + (note ? ' · ' + note : '');
         send.disabled = busy || kiCmp || !open.length; send.textContent = open.length ? 'Abschicken (' + open.length + ')' : 'Abschicken';
+        const allN = batchOpen(cls, tab, col, true).length; again.hidden = !allN || allN === open.length; again.disabled = busy || kiCmp; again.textContent = 'Alle erneut (' + allN + ')';
         get.disabled = busy || kiCmp || !wait.length;
       };
       const collect = async auto => {
@@ -8171,19 +8172,21 @@ async function fetchCorrections(cls, tab) {
         } catch (e) { note = e.message; }
         finally { busy = false; kiAwake(false); show(); drawAccept(); rate.upd(); }
       };
-      send.addEventListener('click', async () => {
-        const via = way.value, key = keyFor(via), list = batchOpen(cls, tab, col);
+      const goSend = async all => {
+        const via = way.value, key = keyFor(via), list = batchOpen(cls, tab, col, all);
         if (!key) { note = via === 'server' ? 'Bitte zuerst den Zugangscode eintragen.' : 'Auf diesem Gerät ist kein Korrifix-Schlüssel hinterlegt (Einstellungen).'; show(); return; }
         if (busy || kiOn || kiCmp || !list.length || !await maskDialog(cls, tab, col, list) || busy || kiOn || kiCmp) return;
         if (via === 'server') { try { localStorage.setItem(CMP_KEY, key); } catch (e) {} }
         busy = true; note = ''; show(); kiAwake(true);
-        try { const n = await batchSend(cls, tab, col, batchOpen(cls, tab, col), key, via, t => { note = t; show(); }); note = n + ' Arbeiten abgeschickt. Das Pultbuch darf jetzt zugemacht werden.'; }
+        try { const n = await batchSend(cls, tab, col, batchOpen(cls, tab, col, all), key, via, t => { note = t; show(); }); note = n + ' Arbeiten abgeschickt. Das Pultbuch darf jetzt zugemacht werden.'; }
         catch (e) { note = 'Nicht abgeschickt: ' + e.message; }
         finally { busy = false; kiAwake(false); show(); }
-      });
+      };
+      send.addEventListener('click', () => goSend(false));
+      again.addEventListener('click', () => goSend(true));
       get.addEventListener('click', () => collect(false));
       show(); autos.push(() => collect(true));
-      return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), st), h('span', { style: 'display:grid;gap:6px' }, send, get));
+      return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), st), h('span', { style: 'display:grid;gap:6px' }, send, again, get));
     });
     setTimeout(() => autos.forEach(f => f()), 0);   // beim Öffnen: nachfragen und Fertiges gleich abholen
     // Direkt (sofort): vier Arbeiten gleichzeitig, das Fenster bleibt offen; legt die Vorschläge wie die anderen Wege ab.
