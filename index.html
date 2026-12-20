@@ -5106,7 +5106,7 @@ const EXAM_SYSTEM = `Du hilfst einer Lehrkraft beim Korrigieren einer schriftlic
 - Halbe Punkte bei „mittel“ und „weich“ gibt es nur für einen Schritt, den die Erwartung mit Punkten nennt. Sieht die Erwartung für einen Schritt keinen Punkt vor, gibt es auch keinen halben Punkt „für den Versuch“.
 - Punkte immer nur in ganzen oder halben Schritten, nie Viertelpunkte. Maßgeblich ist der Wert, der im Erwartungshorizont für diesen Teil steht (z. B. orange 1 Punkt je Umwandlung, grün 1½), nicht ein umgerechneter Wert.
 - Hat die Lehrkraft schon mit roter Farbe auf dem Blatt korrigiert (Haken, f, Punktzahl bei der Aufgabe), ist das nur ein Hinweis: erst selbst nach Erwartungshorizont werten, bei Abweichung in der Begründung kurz sagen, dass die Lehrkraft anders markiert hat.
-- Zahlen sorgfältig lesen: Bei durchgestrichenen oder überschriebenen Ergebnissen, Ziffern wie 1/7 und 21/24 genau hinsehen. Bleibt es unsicher, `unsicher` markieren und im Zweifel für hart und mittel nicht zählen.
+- Zahlen sorgfältig lesen: Bei durchgestrichenen oder überschriebenen Ergebnissen, Ziffern wie 1/7 und 21/24 genau hinsehen. Bleibt es unsicher, „unsicher“ markieren und im Zweifel für hart und mittel nicht zählen.
 - Haben beide Spalten Antworten, zählt die Spalte mit mehr Punkten; die andere wird nicht addiert.
 - Differenzierte Arbeit (wenn Stufen genannt sind): je Aufgabe erkennen, welche Stufe bearbeitet wurde, und in „stufe“ IMMER die Nummer ab 0 (leichteste) angeben (-1 nur, wenn keine Stufen genannt sind). Maßgeblich ist, was ausgefüllt ist, auch wenn das Kreuz fehlt oder anders sitzt. Sind mehrere bearbeitet oder ist es unklar, gilt die Stufe, in der der Schüler mehr Punkte erreicht; das in der Begründung sagen. Bei Gleichstand oder wenn nichts ausgefüllt ist: die angekreuzte, sonst die leichteste. Punkte höchstens bis zur Höchstzahl dieser Stufe.
 - Alle Orte als Anteil der aufrechten Seite (0 bis 1), seite = Seite der Schülerarbeit ab 1. Lies die Stellen genau am Bild ab.
@@ -5531,6 +5531,17 @@ async function examEnsureTasks(cls, tab, col, key) {
   const ex = col.exam, o = await examReadSolution(ex, key);
   const tasks = (o.aufgaben || []).map(a => ({ id: uid(), name: String(a.name || 'Aufgabe').trim(), max: Math.max(0, Math.round((+a.punkte || 0) * 2) / 2), exp: String(a.erwartung || '') }));
   if (!tasks.length) throw new Error('In der Musterlösung wurden keine Aufgaben gefunden. Bitte in der Leistung die Aufgaben eintragen.');
+  /* Höchstpunkte der unteren Stufen stehen im Erwartungstext („Orange (2 P.): …“, „Für alle“): von dort übernehmen statt aus der Notenschlüssel-Schätzung. */
+  const LV = examLevels(ex);
+  if (LV) tasks.forEach(t => {
+    t.lmax = []; t.lauto = [];
+    for (let i = 0; i < LV.length - 1; i++) {
+      const nm = String(LV[i].name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const m = nm && new RegExp(nm + '[^()]*\\(\\s*([0-9.,]+)\\s*P', 'i').exec(t.exp);
+      const v = m ? Math.round(parseFloat(m[1].replace(',', '.')) * 2) / 2 : (/für alle/i.test(t.exp) ? t.max : null);
+      t.lmax[i] = v != null && isFinite(v) ? Math.min(t.max, v) : null; t.lauto[i] = t.lmax[i] == null;
+    }
+  });
   ex.tasks = tasks;
   if (!(ex.text || '').trim() && o.text) ex.text = String(o.text);
   col.m = nowIso(); save();
