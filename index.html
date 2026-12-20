@@ -345,6 +345,7 @@ dialog.scanner::backdrop { background: #111; }
 .sc-top { padding-top: calc(10px + env(safe-area-inset-top)); }
 .sc-top select { flex: 1; min-width: 0; color: var(--ink); background: #fff; font-weight: 600; font-size: 16px; }
 .sc-bot { flex-wrap: wrap; justify-content: center; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+.sc-bot button.iconbtn { width: 48px; height: 48px; }
 .sc-view { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
 .sc-view video, .sc-view .sc-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .sc-over { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -3105,11 +3106,18 @@ async function editColumn(tab, col, view) {
   const exam = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!(col && (col.exam || col.examWant)) });
   const actions = [
     { label: 'Abbrechen', value: null },
-    { label: isNew ? 'Anlegen' : 'Speichern', primary: true, fn: () => (name.value.trim() && +factor.value > 0) ? 'ok' : (goMk = false, KEEP) }
+    { label: isNew ? 'Anlegen' : 'Speichern', primary: true, fn: () => (name.value.trim() && +factor.value > 0) ? 'ok' : (goMk = goStk = false, KEEP) }
   ];
   if (!isNew && col.exam && kiFree()) actions.push({ label: 'Erwartungshorizont bearbeiten', value: 'exam' });
   // „Leistung erstellen“ direkt unter „Leistung korrigieren“, auch schon beim Anlegen: speichert und öffnet dann das Fenster.
-  let goMk = false;
+  let goMk = false, goStk = false;
+  // Stapel scannen direkt an der Leistung (Wunsch der Lehrkraft, 20.12.2026): speichert und öffnet dann Kamera oder Stapel.
+  let stkRow = null;
+  if (!isNew && col.scan) {
+    const nSt = scanPages(tab, STACK, col.id).length;
+    const stk = iconBtn('stack', 'Stapel scannen: alle Arbeiten nacheinander aufnehmen, danach zuordnen', () => { goStk = true; stk.closest('form').requestSubmit(); });
+    stkRow = h('div', { class: 'scantools' }, stk, h('span', { class: 'hint' }, nSt ? nSt + (nSt === 1 ? ' Seite liegt' : ' Seiten liegen') + ' im Stapel und ' + (nSt === 1 ? 'wartet' : 'warten') + ' aufs Zuordnen.' : 'Stapel scannen: alle Arbeiten nacheinander aufnehmen, danach zuordnen.'));
+  }
   const mkBtn = h('button', { type: 'button', class: 'mkgo', onclick: async e => {
     const f = e.target.closest('form');
     if (!kiFree()) { await kfInfo('erstellen'); kfPaint(); return; }
@@ -3122,7 +3130,7 @@ async function editColumn(tab, col, view) {
   const kfPaint = () => [exRow, mkBtn].forEach(x => x.classList.toggle('kfzu', !kiFree()));
   kfPaint();
   const r = await dlg(isNew ? 'Neue Leistung' : 'Leistung bearbeiten',
-    h('div', {}, field('Bezeichnung', name),
+    h('div', {}, stkRow, field('Bezeichnung', name),
       field('Zählt zu (z. B. ein Referat zu den Klassenarbeiten)', cat),
       h('label', { class: 'switchrow' }, h('span', {}, 'Unterschrift abhaken', h('small', {}, 'Je Schüler einen Haken setzen, sobald die Unterschrift vorliegt')), sign),
       h('label', { class: 'switchrow' }, h('span', {}, 'Scans ablegen', h('small', {}, 'Je Schüler die fotografierte Arbeit ablegen (liegt in deinem OneDrive)')), scan),
@@ -3141,11 +3149,21 @@ async function editColumn(tab, col, view) {
   } else {
     col.name = name.value.trim(); col.catId = cat.value; col.half = +half.value; col.factor = +factor.value; col.sign = sign.checked; col.scan = scan.checked; col.m = nowIso();
     if (exam.checked && !col.exam) col.examWant = true; else delete col.examWant;
+    if (goStk) { save(); render(); return stackStart(tab, col); }
     if (goMk) { save(); render(); return mkDialog(tab, col); }
     if (exam.checked && !col.exam) { save(); render(); return editExam(tab, col); }
     if (!exam.checked && col.exam && await confirmDlg('Erwartungshorizont entfernen', 'Erwartungshorizont von „' + col.name + '“ entfernen? Eingetragene Noten und Punkte bleiben.')) delete col.exam;
   }
   save(); render();
+}
+/* Stapel von der Leistung aus: mit Finger (Handy, Pad) gleich die Kamera, danach das Zuordnen; mit Maus (Laptop, PDF vom
+   Scanner) oder wenn schon Seiten warten, gleich das Fenster „Stapel zuordnen“. */
+async function stackStart(tab, col) {
+  const cls = S.classes.find(c => c.tabs.includes(tab));
+  if (!cls) return;
+  const cam = matchMedia('(pointer: coarse)').matches && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
+  if (!cam || scanPages(tab, STACK, col.id).length) return stackDialog(cls, tab, col);
+  if (await docScanner(cls, tab, col, STACK) === false) return stackDialog(cls, tab, col);
 }
 /* Lange auf eine Leistung drücken: Fenster zum Entfernen, wie bei Klasse und Fach (Wunsch der Lehrkraft, 09.12.2026). */
 async function holdColumn(tab, col, view) {
@@ -3871,10 +3889,10 @@ function warpQuad(src, q) {
    opt = { label, onPage(buf) }: Scanner ohne Schüler, z. B. für Material oder Musterlösung (jede Seite geht an onPage). */
 function docScanner(cls, tab, col, sid, opt, noStack) {
   return new Promise(async resolve => {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { alert('Hier ist kein Kamerazugriff möglich. Bitte „Datei auswählen“ nutzen.'); resolve(); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { alert('Hier ist kein Kamerazugriff möglich. Bitte „Datei auswählen“ nutzen.'); resolve(false); return; }
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1920 } } }); }
-    catch (e) { alert(e.name === 'NotAllowedError' ? 'Die Kamera ist nicht freigegeben. Bitte beim Nachfragen „Erlauben“ wählen.' : 'Die Kamera ließ sich nicht starten.'); resolve(); return; }
+    catch (e) { alert(e.name === 'NotAllowedError' ? 'Die Kamera ist nicht freigegeben. Bitte beim Nachfragen „Erlauben“ wählen.' : 'Die Kamera ließ sich nicht starten.'); resolve(false); return; }
     const L = () => { const c = S.classes.find(x => x.id === cls.id) || cls; return { c, t: c.tabs.find(x => x.id === tab.id) || tab }; };
     const video = h('video', { playsinline: true, muted: true, autoplay: true });
     video.muted = true; video.srcObject = stream;
@@ -3892,6 +3910,16 @@ function docScanner(cls, tab, col, sid, opt, noStack) {
     const take = h('button', { type: 'button', class: 'primary', hidden: true }, 'Seite übernehmen');
     const whole = h('button', { type: 'button', hidden: true }, 'Ganzes Bild');
     let cap = null, quad = null, mode = 'live', timer = null, busy = false, raf = 0, lastQ = null, miss = 0;
+    // Im Stapel: die zuletzt aufgenommene Seite zurücknehmen (verwackelt, falsches Blatt)
+    const undoB = iconBtn('undo', 'Letzte Seite aus dem Stapel zurücknehmen', async () => {
+      const pgs = scanPages(L().t, STACK, col.id), p = pgs[pgs.length - 1];
+      if (!p || !await confirmDlg('Letzte Seite zurücknehmen', 'Seite ' + pgs.length + ' aus dem Stapel löschen?')) return;
+      setCell(L().t, STACK, p.key, null); setCell(L().t, STACK, p.key.replace(':d:', ':r:'), null);
+      save(); scanForget([p.name]); scanSync(); fill();
+      info.textContent = 'Seite ' + pgs.length + ' zurückgenommen. ' + (pgs.length - 1) + (pgs.length === 2 ? ' Seite liegt' : ' Seiten liegen') + ' im Stapel.';
+    });
+    undoB.style.display = 'none';
+    const vis = () => { undoB.style.display = !opt && mode === 'live' && sid === STACK && scanPages(L().t, STACK, col.id).length ? '' : 'none'; };
     const fill = () => {
       if (opt) { stSel.hidden = true; next.hidden = true; return; }
       const { c, t } = L();
@@ -3904,7 +3932,7 @@ function docScanner(cls, tab, col, sid, opt, noStack) {
         done.length ? h('optgroup', { label: 'Gescannt' }, done.map(o)) : null);
       if (!sid) sid = (open[0] || list[0] || { id: STACK }).id;   // ohne Vorauswahl: erster offener Schüler
       stSel.value = sid;
-      next.hidden = mode !== 'live' || sid === STACK;
+      next.hidden = mode !== 'live' || sid === STACK; vis();
     };
     const fit = (w, hgt) => { const bw = view.clientWidth, bh = view.clientHeight, s = Math.min(bw / w, bh / hgt); return { s, ox: (bw - w * s) / 2, oy: (bh - hgt * s) / 2, bw, bh }; };
     const paint = (q, w, hgt) => {
@@ -3974,6 +4002,7 @@ function docScanner(cls, tab, col, sid, opt, noStack) {
       liveCv.hidden = adj; still.hidden = !adj; hd.forEach(x => { x.hidden = !adj; }); loupe.hidden = true; lastQ = null;
       shot.hidden = adj; next.hidden = adj || !!opt || sid === STACK; retake.hidden = take.hidden = whole.hidden = !adj; stSel.disabled = adj;
       if (!adj) paint(null, 1, 1);
+      vis();
     };
     shot.addEventListener('click', () => {
       if (!video.videoWidth) return;
@@ -4012,7 +4041,7 @@ function docScanner(cls, tab, col, sid, opt, noStack) {
       else info.textContent = 'Alle Schüler haben schon Seiten.';
     });
     stSel.addEventListener('change', () => {
-      sid = stSel.value; next.hidden = mode !== 'live' || sid === STACK;
+      sid = stSel.value; next.hidden = mode !== 'live' || sid === STACK; vis();
       info.textContent = sid === STACK ? 'Stapel: alle Seiten nacheinander aufnehmen, zugeordnet wird danach.' : '';
     });
     let closed = false;
@@ -4027,7 +4056,7 @@ function docScanner(cls, tab, col, sid, opt, noStack) {
     const x = iconBtn('close', 'Scanner schließen', finish), ok = iconBtn('check', 'Fertig', finish); ok.classList.add('primary');
     const d = h('dialog', { class: 'scanner' },
       h('div', { class: 'sc-top' }, x, stSel, ok), view,
-      h('div', { class: 'sc-bot' }, info, retake, whole, shot, take, next));
+      h('div', { class: 'sc-bot' }, info, retake, whole, shot, take, next, undoB));
     d.addEventListener('cancel', e => { e.preventDefault(); finish(); });
     document.body.append(d); d.showModal();
     fill();
