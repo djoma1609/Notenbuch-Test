@@ -254,6 +254,8 @@ button.scn.on { background: var(--soft); border: 1.5px solid var(--accent); colo
 button.pts { min-width: 26px; height: 26px; padding: 0 5px; border-radius: 7px; font-size: 12px; font-weight: 600; line-height: 1; flex: none; color: #a39d92; border: 1.5px dashed #b9b4aa; background: transparent; }
 button.pts.on { background: var(--soft); border: 1.5px solid var(--accent); color: var(--accent); }
 button.pts.ki { border-style: solid; color: var(--accent); }
+button.pts.knapp { position: relative; overflow: visible; }
+button.pts.knapp::after { content: ''; position: absolute; top: -4px; right: -4px; width: 9px; height: 9px; border-radius: 50%; background: #e8890c; border: 1.5px solid #fff; }
 button.pts.prop { color: #c8102e; border: 2px solid #c8102e; border-radius: 999px; background: #fff; }
 td.cell input.grade.prop:placeholder-shown { border: 2px solid #c8102e; border-radius: 999px; background: #fff; }
 td.cell input.grade.chg { outline: 2.5px solid #c8102e; outline-offset: 3px; border-radius: 999px; }
@@ -3053,7 +3055,9 @@ function renderGrades(panel, cls, tab) {
           const prop = sum == null && ksum != null;
           pts = h('button', { class: 'pts' + (sum != null ? ' on' : prop ? ' prop' : ''), type: 'button', onclick: () => examOpenFresh(cls, tab, st, col) }, sum != null ? fmtP(sum) : prop ? fmtP(ksum) : 'P');
           const label = 'Korrigieren' + (sum != null ? ' (' + fmtP(sum) + ' Punkte)' : prop ? ' (Vorschlag: ' + fmtP(ksum) + ' Punkte)' : '') + ': ' + col.name + ' – ' + st.name;
-          pts.title = label; pts.setAttribute('aria-label', label);
+          const close = examClose(col.exam, sum != null ? dd.p : kv && kv.p);
+          if (close) pts.classList.add('knapp');
+          pts.title = close ? label + ' – ' + close : label; pts.setAttribute('aria-label', pts.title);
           if (!c && kv) {
             const pg = examGrade(col.exam, sum != null ? sum : ksum);
             if (pg) { inp.placeholder = pg; inp.classList.add('prop'); inp.title = 'Vorschlag: ' + pg + ' – noch nicht eingetragen'; }
@@ -3668,6 +3672,40 @@ function scanClean(cv) {
   }
   ctx.putImageData(im, 0, 0);
 }
+/* Schief eingelegte Blätter gerade rücken (Wunsch der Lehrkraft, 20.12.2026): Bei welchem Winkel fallen die dunklen
+   Punkte am schärfsten in Zeilen zusammen? Nur beim Erfassen neuer Seiten – schon gespeicherte Bilder bleiben, wie sie sind,
+   sonst säßen vorhandene Markierungen daneben. */
+function scanAngle(cv) {
+  const W = 700, H = Math.max(1, Math.round(cv.height * W / cv.width));
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(cv, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data, L = new Uint8Array(W * H), hist = new Uint32Array(256);
+  for (let i = 0; i < L.length; i++) { const l = (px[i * 4] * 299 + px[i * 4 + 1] * 587 + px[i * 4 + 2] * 114) / 1000 | 0; L[i] = l; hist[l]++; }
+  let acc = 0, bg = 255; for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= L.length * 0.5) { bg = v; break; } }
+  const thr = Math.min(170, bg * 0.7), xs = [], ys = [];
+  for (let i = 0; i < L.length; i++) if (L[i] < thr) { xs.push(i % W); ys.push(i / W | 0); }
+  if (xs.length < 400 || xs.length > L.length * 0.3) return 0;   // fast leer oder Foto/dunkle Fläche
+  const step = Math.max(1, Math.ceil(xs.length / 40000)), off = W, rows = new Float64Array(H + 2 * W);
+  const score = a => {
+    const t = Math.tan(a * Math.PI / 180); rows.fill(0);
+    for (let i = 0; i < xs.length; i += step) rows[Math.round(ys[i] - xs[i] * t) + off]++;
+    let s = 0; for (let r = 0; r < rows.length; r++) s += rows[r] * rows[r]; return s;
+  };
+  let best = 0, bs = score(0); const s0 = bs;
+  for (let a = -8; a <= 8; a += 0.5) { const s = score(a); if (s > bs) { bs = s; best = a; } }
+  const mid = best;
+  for (let a = mid - 0.4; a <= mid + 0.4; a += 0.1) { const s = score(a); if (s > bs) { bs = s; best = a; } }
+  return Math.abs(best) < 0.25 || Math.abs(best) > 8 || bs < s0 * 1.08 ? 0 : +best.toFixed(2);
+}
+function scanStraight(cv) {
+  const a = scanAngle(cv); if (!a) return cv;
+  const r = a * Math.PI / 180, co = Math.cos(r), si = Math.abs(Math.sin(r));
+  const out = document.createElement('canvas');   // etwas größer, damit an den Ecken nichts abgeschnitten wird
+  out.width = Math.round(cv.width * co + cv.height * si); out.height = Math.round(cv.width * si + cv.height * co);
+  const x = out.getContext('2d'); x.imageSmoothingQuality = 'high'; x.fillStyle = '#fff'; x.fillRect(0, 0, out.width, out.height);
+  x.translate(out.width / 2, out.height / 2); x.rotate(-r); x.drawImage(cv, -cv.width / 2, -cv.height / 2);
+  return out;
+}
 async function scanShrink(file) {
   const url = URL.createObjectURL(file);
   try {
@@ -3678,7 +3716,7 @@ async function scanShrink(file) {
     cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
     cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
     scanClean(cv);
-    return scanJpeg(cv);
+    return scanJpeg(scanStraight(cv));
   } finally { URL.revokeObjectURL(url); }
 }
 /* PDF (z. B. aus „Dokumente scannen“ am iPhone/iPad): jede Seite wird zu einem Bild. */
@@ -3697,7 +3735,7 @@ async function scanPdf(file) {
     cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
     const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
     await pg.render({ canvasContext: ctx, viewport: vp }).promise;
-    out.push(await scanJpeg(cv));
+    out.push(await scanJpeg(scanStraight(cv)));
   }
   return out;
 }
@@ -3917,7 +3955,7 @@ function docScanner(cls, tab, col, sid, opt) {
     take.addEventListener('click', async () => {
       if (busy) return; busy = true; take.disabled = true; info.textContent = 'Wird gespeichert …';
       try {
-        const page = warpQuad(cap, quad); scanClean(page);
+        let page = warpQuad(cap, quad); scanClean(page); page = scanStraight(page);
         if (opt) { await opt.onPage(await scanJpeg(page)); opt.n = (opt.n || 0) + 1; setMode('live'); info.textContent = 'Seite ' + opt.n + ' gespeichert. Nächste Seite oder Haken oben rechts.'; busy = false; take.disabled = false; return; }
         const st = L().c.students.find(s => s.id === sid);
         await scanPut(L().t, sid, col.id, await scanJpeg(page));
@@ -4187,6 +4225,16 @@ function examNextGrade(ex, sum) {
   const g = parseInt(examGrade(ex, sum), 10); if (!(g > 1)) return null;
   const need = Math.ceil(key[g - 2] * max / 100 * 4 - 1e-9) / 4 - sum;
   return need > 0 ? { g: g - 1, from: g, need } : null;
+}
+
+/* Knapp an einer Notengrenze (höchstens 1 Punkt nach oben oder unten): zum genaueren Ansehen kennzeichnen
+   (Wunsch der Lehrkraft, 20.12.2026). Nur, wenn alle Aufgaben Punkte haben. */
+function examClose(ex, p) {
+  if (!p || !ex.tasks.every(t => p[t.id] != null)) return '';
+  const sum = examSum(ex, { p }), max = examMax(ex); if (sum == null || !max) return '';
+  const g = parseInt(examGrade(ex, sum), 10), n = examNextGrade(ex, sum);
+  if (n && n.need <= 1) return 'Knapp an der Notengrenze: ' + fmtP(n.need) + ' P. mehr wäre Note ' + n.g + '.';
+  return g < 6 && parseInt(examGrade(ex, Math.max(0, sum - 1)), 10) > g ? 'Knapp an der Notengrenze: 1 P. weniger wäre Note ' + (g + 1) + '.' : '';
 }
 
 /* Differenzierte Arbeiten: bis zu 3 Stufen (z. B. leicht, mittel, schwer), je Aufgabe wählt der Schüler eine.
@@ -5448,7 +5496,8 @@ function examDialog(cls, tab, st, col) {
   // besonders, um eine 5 oder 6 auf eine 4 zu heben. Viertelpunkte entscheidet sie selbst (Wunsch 09.12.2026).
   const nextHint = (sum, max) => {
     if (sum == null || !max || !ex.tasks.every(t => d.p[t.id] != null)) return null;
-    const n = examNextGrade(ex, sum); if (!n || n.need > 1) return null;
+    const n = examNextGrade(ex, sum);
+    if (!n || n.need > 1) { const low = examClose(ex, d.p); return low ? h('div', { class: 'exnext' }, low + ' Bitte genauer ansehen.') : null; }
     return h('div', { class: 'exnext' + (n.g === 4 && n.from >= 5 ? ' warn' : '') },
       'Bis zur Note ' + n.g + ' fehlen nur ' + fmtP(n.need) + ' P.' + (n.need % 0.5 ? ' (mit Viertelpunkt)' : '') + ' – vielleicht findest du sie noch.');
   };
@@ -6261,9 +6310,10 @@ function rateBox(cls, tab) {
     const rows = !T ? [] : T.columns.filter(c => c.exam && c.exam.tasks.length).map(col => {
       const gs = C.students.map(st => { const d = examData(T, st.id, col), k = (getCell(T, st.id, col.id + ':k') || {}).v; return k ? examGrade(col.exam, examSum(col.exam, d.p && Object.keys(d.p).length ? d : k)) : ''; }).filter(Boolean);
       if (!gs.length) return null;
+      const near = C.students.filter(st => { const d = examData(T, st.id, col), k = (getCell(T, st.id, col.id + ':k') || {}).v; return examClose(col.exam, d.p && Object.keys(d.p).length ? d.p : k && k.p); }).length;
       const low = gs.filter(g => +g[0] >= 5).length, avg = gs.reduce((s, g) => s + gradeVal(g), 0) / gs.length, bad = avg >= 4 || low / gs.length > 0.3;
       return h('div', { class: 'exrow inboxrow raterow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'),
-        h('span', { class: bad ? 'ratebad' : 'hint' }, (LEVELS.find(x => x[0] === (col.st || 'h')) || LEVELS[0])[1] + ' · Schnitt ' + fmtNum(avg) + ' · ' + low + ' von ' + gs.length + ' mit 5 oder 6')),
+        h('span', { class: bad ? 'ratebad' : 'hint' }, (LEVELS.find(x => x[0] === (col.st || 'h')) || LEVELS[0])[1] + ' · Schnitt ' + fmtNum(avg) + ' · ' + low + ' von ' + gs.length + ' mit 5 oder 6' + (near ? ' · ' + near + ' knapp an einer Notengrenze (oranger Punkt)' : ''))),
         h('button', { type: 'button', onclick: async () => { await rateDialog(C, T, col); box.upd(); } }, 'Hart, mittel, weich'));
     }).filter(Boolean);
     box.replaceChildren(...(rows.length ? [h('h3', { class: 'sec low' }, 'Bewertung wählen'), ...rows] : []));
