@@ -5414,13 +5414,15 @@ function batchOpen(cls, tab, col, all) {   // all: auch Arbeiten, die schon eine
   const wait = new Set(batchWaiting(cls, tab, col).map(x => x.st.id));
   return cls.students.filter(s => scanPages(tab, s.id, col.id).length && (all || !kiHas(tab, s.id, col)) && !getCell(tab, s.id, col.id + ':p') && !wait.has(s.id));
 }
-async function batchSend(cls, tab, col, studs, key, via, say) {
+/* Arbeiten mit übernommenen Punkten: dürfen nur zum Vergleich mitgeschickt werden (Ergebnis nur als Datei, keine Punkte). */
+const batchCmpList = (cls, tab, col) => { const wait = new Set(batchWaiting(cls, tab, col).map(x => x.st.id)); return cls.students.filter(s => scanPages(tab, s.id, col.id).length && getCell(tab, s.id, col.id + ':p') && !wait.has(s.id)); };
+async function batchSend(cls, tab, col, studs, key, via, say, cmp) {   // cmp: nur zum Vergleich (Arbeiten mit übernommenen Punkten)
   const LIMIT = via === 'server' ? 20e6 : 60e6;   // Größe je Paket (der Server nimmt höchstens 25 MB je Anfrage)
   let chunk = [], size = 0, sent = 0;
   const flush = async () => {
     if (!chunk.length) return;
     const b = await batchCall('neu', chunk.map(x => x.req), key, via), at = nowIso();
-    for (const x of chunk) setCell(tab, x.st.id, col.id + ':b', { b: b.id, kz: x.kz, at, via, sig: x.sig });
+    for (const x of chunk) setCell(tab, x.st.id, col.id + ':b', { b: b.id, kz: x.kz, at, via, sig: x.sig, cmp: cmp ? true : undefined });
     save();   // Paket-ID zuerst festhalten
     sent += chunk.length; chunk = []; size = 0;
   };
@@ -5441,7 +5443,8 @@ async function batchSend(cls, tab, col, studs, key, via, say) {
 async function batchCollect(cls, tab, col, keyFor, say) {
   const groups = new Map();
   for (const x of batchWaiting(cls, tab, col)) { if (!groups.has(x.v.b)) groups.set(x.v.b, []); groups.get(x.v.b).push(x); }
-  let still = 0, got = 0, bad = 0, localErr = '', last = null;
+  let still = 0, got = 0, bad = 0, cmpGot = 0, localErr = '', last = null;
+  const cmpRecs = [];
   for (const [id, list] of groups) {
     const via = list[0].v.via, key = keyFor(via);
     if (!key) throw new Error(via === 'server' ? 'Bitte zuerst den Zugangscode eintragen.' : 'Auf diesem Gerät ist kein Korrifix-Schlüssel hinterlegt (Einstellungen).');
@@ -5471,24 +5474,43 @@ async function batchCollect(cls, tab, col, keyFor, say) {
         const pages = scanPages(tab, x.st.id, col.id), cvs = [];
         for (let i = 0; i < pages.length; i++) await examImage(pages[i].name, pageDeg(tab, x.st.id, pages[i]), 'Seite', maskOf(tab, x.st.id, col).filter(q => q.pg === i), cvs);
         const k = examKIResult(col, pages, raw, cvs);
-        if (!getCell(tab, x.st.id, col.id + ':p')) { setCell(tab, x.st.id, col.id + ':k', k); save(); }   // erst ablegen …
         const u = msg.usage || {}, half = n => (n || 0) / 2;
         kiCount({ system: EXAM_SYSTEM }, { input_tokens: half(u.input_tokens), cache_creation_input_tokens: half(u.cache_creation_input_tokens),
           cache_read_input_tokens: half(u.cache_read_input_tokens), output_tokens: half(u.output_tokens) });   // Batch kostet die Hälfte
+        // Nur zum Vergleich (Arbeit mit übernommenen Punkten): kein Vorschlag, keine Punkte, nur eine Datei wie beim Vergleichslauf.
+        if (x.v.cmp) { cmpRecs.push({ x, out, rec: { kuerzel: x.v.kz, sekunden: 0, k } }); continue; }
+        if (!getCell(tab, x.st.id, col.id + ':p')) { setCell(tab, x.st.id, col.id + ':k', k); save(); }   // erst ablegen …
         out.st = 'done'; out.end = nowIso(); delete out.err; delete out.lerr; got++;
         setCell(tab, x.st.id, col.id + ':b', out); save();   // … dann als erledigt markieren
       } catch (e) {
         out.lerr = e.message; localErr = e.message; setCell(tab, x.st.id, col.id + ':b', out); save(); still++;
       }
     }
+    if (cmpRecs.length) {   // Vergleichsdatei in die OneDrive; erst danach gelten diese Arbeiten als abgeholt
+      try {
+        say('Vergleichsdatei wird abgelegt …');
+        const at = nowIso(), ex = col.exam;
+        const body = { art: 'korrifix-vergleich', at, weg: 'batch', paket: id, lauf: 1, von: 1, fertig: true, fach: { id: tab.id, name: tab.name }, leistung: { id: col.id, name: col.name },
+          exam: { text: ex.text || '', tasks: ex.tasks, schluessel: ex.key || EXAM_KEY }, schueler: cmpRecs.map(c => c.rec) };
+        const file = APPROOT + DD + 'Korrifix-Vergleich' + SFX + '/' + encodeURIComponent(col.id + '-' + at.replace(/\D/g, '').slice(0, 14) + '-batch') + '.json:/content';
+        const r = await fetch(file, { method: 'PUT', headers: { Authorization: 'Bearer ' + await getToken(), 'Content-Type': 'application/json' }, body: JSON.stringify(body, null, 1) });
+        if (!r.ok) throw await httpError(r);
+        for (const c of cmpRecs) { const o = Object.assign({}, c.out, { st: 'done', end: nowIso() }); delete o.err; delete o.lerr; setCell(tab, c.x.st.id, col.id + ':b', o); cmpGot++; }
+        save();
+      } catch (e) {
+        for (const c of cmpRecs) { setCell(tab, c.x.st.id, col.id + ':b', Object.assign({}, c.out, { lerr: e.message })); still++; localErr = e.message; }
+        save();
+      }
+      cmpRecs.length = 0;
+    }
     last = via;
   }
   let align = '';
-  if (got && !still && last && !batchWaiting(cls, tab, col).length) {
+  if (got && !still && last && !batchWaiting(cls, tab, col).filter(x => !x.v.cmp).length) {
     say('Abgleich am Schluss …');
     try { align = await batchAlign(cls, tab, col, keyFor(last), last); } catch (e) { align = 'Abgleich nicht geklappt: ' + e.message; }
   }
-  return { still, got, bad, align, localErr };
+  return { still, got, bad, cmpGot, align, localErr };
 }
 /* Direkt (sofort): vier Arbeiten gleichzeitig, jede mit demselben Auftrag wie im Sammelauftrag; legt den Vorschlag (:k) sofort ab. */
 async function directRun(cls, tab, col, studs, key, via, say) {
@@ -8140,7 +8162,7 @@ async function fetchCorrections(cls, tab) {
     const keyFor = via => (via === 'server' ? code.value : (kiConf().key || '')).trim();
     const autos = [];
     const batchRows = cols.filter(c => c.exam && c.exam.tasks.length).map(col => {
-      const st = h('span', { class: 'hint' }), send = h('button', { type: 'button' }, 'Abschicken'), get = h('button', { type: 'button' }, 'Ergebnis abholen'), again = h('button', { type: 'button', title: 'Schickt auch Arbeiten, die schon einen Vorschlag haben. Der alte Vorschlag wird erst ersetzt, wenn das Ergebnis abgeholt wird.' }, 'Alle erneut');
+      const st = h('span', { class: 'hint' }), send = h('button', { type: 'button' }, 'Abschicken'), get = h('button', { type: 'button' }, 'Ergebnis abholen'), again = h('button', { type: 'button', title: 'Schickt auch Arbeiten, die schon einen Vorschlag haben. Der alte Vorschlag wird erst ersetzt, wenn das Ergebnis abgeholt wird.' }, 'Alle erneut'), vgl = h('button', { type: 'button', title: 'Schickt auch Arbeiten mit übernommenen Punkten mit. Ihr Ergebnis ändert keine Punkte und wird nur als Datei im Ordner Korrifix-Vergleich abgelegt.' }, 'Vergleich');
       let busy = false, note = '';
       const show = () => {
         const cells = batchCells(cls, tab, col), wait = cells.filter(x => !x.v.st), bad = cells.filter(x => x.v.st === 'bad'), done = cells.filter(x => x.v.st === 'done');
@@ -8148,18 +8170,20 @@ async function fetchCorrections(cls, tab) {
         const packs = [...new Set(wait.map(x => x.v.b))];
         for (const id of packs) {
           const list = wait.filter(x => x.v.b === id), live = batchLive[id], c = live && live.request_counts;
-          parts.push('Paket abgeschickt am ' + fmtTs(list[0].v.at) + ', ' + list.length + ' Arbeiten – ' +
+          parts.push('Paket' + (list[0].v.cmp ? ' (nur zum Vergleich)' : '') + ' abgeschickt am ' + fmtTs(list[0].v.at) + ', ' + list.length + ' Arbeiten – ' +
             (live && live.processing_status === 'ended' ? 'fertig, abholen' : 'in Bearbeitung' + (c ? ' (' + (c.succeeded + c.errored + c.canceled + c.expired) + ' von ' + (c.processing + c.succeeded + c.errored + c.canceled + c.expired) + ' fertig)' : '')));
         }
         const lerr = wait.find(x => x.v.lerr);
         if (lerr) parts.push(lerr.v.kz + ': ' + lerr.v.lerr + ' Die Antwort liegt noch bei Korrifix; „Ergebnis abholen“ versucht es noch einmal.');
-        if (done.length) parts.push(done.length + ' Arbeiten abgeholt');
+        if (done.filter(x => !x.v.cmp).length) parts.push(done.filter(x => !x.v.cmp).length + ' Arbeiten abgeholt');
+        if (done.filter(x => x.v.cmp).length) parts.push(done.filter(x => x.v.cmp).length + ' Arbeiten zum Vergleich abgelegt (Ordner Korrifix-Vergleich)');
         if (bad.length) parts.push(bad.length + ' nicht geklappt (' + bad.map(x => x.v.kz + ': ' + x.v.err).join(' · ') + ') – „Abschicken“ schickt nur diese noch einmal');
         if (!cells.length) parts.push(cls.students.filter(s => scanPages(tab, s.id, col.id).length).length + ' Arbeiten gescannt');
         st.textContent = parts.join(' · ') + (note ? ' · ' + note : '');
         send.disabled = busy || kiCmp || !open.length; send.textContent = open.length ? 'Abschicken (' + open.length + ')' : 'Abschicken';
         const allN = batchOpen(cls, tab, col, true).length; again.hidden = !allN || allN === open.length; again.disabled = busy || kiCmp; again.textContent = 'Alle erneut (' + allN + ')';
         get.disabled = busy || kiCmp || !wait.length;
+        const cmpN = batchCmpList(cls, tab, col).length; vgl.hidden = !cmpN; vgl.disabled = busy || kiCmp; vgl.textContent = 'Auch übernommene (' + cmpN + ') nur zum Vergleich';
       };
       const collect = async auto => {
         if (busy || kiCmp) return;
@@ -8167,26 +8191,28 @@ async function fetchCorrections(cls, tab) {
         busy = true; note = ''; show(); kiAwake(true);
         try {
           const r = await batchCollect(cls, tab, col, keyFor, t => { note = t; show(); });
-          note = [r.got ? r.got + ' Vorschläge abgelegt' : '', r.still && !r.localErr ? r.still + ' noch in Bearbeitung' : '', r.bad ? r.bad + ' nicht geklappt' : '', r.align].filter(Boolean).join(' · ');
+          note = [r.got ? r.got + ' Vorschläge abgelegt' : '', r.cmpGot ? r.cmpGot + ' Vergleichsergebnisse abgelegt' : '', r.still && !r.localErr ? r.still + ' noch in Bearbeitung' : '', r.bad ? r.bad + ' nicht geklappt' : '', r.align].filter(Boolean).join(' · ');
           if (r.got && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !reorder) render();
         } catch (e) { note = e.message; }
         finally { busy = false; kiAwake(false); show(); drawAccept(); rate.upd(); }
       };
-      const goSend = async all => {
-        const via = way.value, key = keyFor(via), list = batchOpen(cls, tab, col, all);
+      const goSend = async mode => {   // mode: false = offene, true = alle ohne übernommene Punkte, 'cmp' = nur übernommene, nur zum Vergleich
+        const pick = () => mode === 'cmp' ? batchCmpList(cls, tab, col) : batchOpen(cls, tab, col, mode === true);
+        const via = way.value, key = keyFor(via), list = pick();
         if (!key) { note = via === 'server' ? 'Bitte zuerst den Zugangscode eintragen.' : 'Auf diesem Gerät ist kein Korrifix-Schlüssel hinterlegt (Einstellungen).'; show(); return; }
         if (busy || kiOn || kiCmp || !list.length || !await maskDialog(cls, tab, col, list) || busy || kiOn || kiCmp) return;
         if (via === 'server') { try { localStorage.setItem(CMP_KEY, key); } catch (e) {} }
         busy = true; note = ''; show(); kiAwake(true);
-        try { const n = await batchSend(cls, tab, col, batchOpen(cls, tab, col, all), key, via, t => { note = t; show(); }); note = n + ' Arbeiten abgeschickt. Das Pultbuch darf jetzt zugemacht werden.'; }
+        try { const n = await batchSend(cls, tab, col, pick(), key, via, t => { note = t; show(); }, mode === 'cmp'); note = n + ' Arbeiten abgeschickt. Das Pultbuch darf jetzt zugemacht werden.'; }
         catch (e) { note = 'Nicht abgeschickt: ' + e.message; }
         finally { busy = false; kiAwake(false); show(); }
       };
       send.addEventListener('click', () => goSend(false));
       again.addEventListener('click', () => goSend(true));
+      vgl.addEventListener('click', () => goSend('cmp'));
       get.addEventListener('click', () => collect(false));
       show(); autos.push(() => collect(true));
-      return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), st), h('span', { style: 'display:grid;gap:6px' }, send, again, get));
+      return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), st), h('span', { style: 'display:grid;gap:6px' }, send, again, vgl, get));
     });
     setTimeout(() => autos.forEach(f => f()), 0);   // beim Öffnen: nachfragen und Fertiges gleich abholen
     // Direkt (sofort): vier Arbeiten gleichzeitig, das Fenster bleibt offen; legt die Vorschläge wie die anderen Wege ab.
