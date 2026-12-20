@@ -3736,7 +3736,7 @@ async function scanShrink(file) {
 }
 /* PDF (z. B. aus „Dokumente scannen“ am iPhone/iPad): jede Seite wird zu einem Bild. */
 const PDFJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-async function scanPdf(file) {
+async function scanPdf(file, each) {   // each(buf, i, n): Seiten einzeln weiterreichen statt alle zu sammeln (lange PDFs, Fortschritt)
   if (!window.pdfjsLib) {
     try { await loadScript(PDFJS_URL); } catch (e) { throw new Error('PDFs lassen sich nur mit Internet übernehmen.'); }
   }
@@ -3750,16 +3750,18 @@ async function scanPdf(file) {
     cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
     const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
     await pg.render({ canvasContext: ctx, viewport: vp }).promise;
-    out.push(await scanJpeg(scanStraight(cv)));
+    const buf = await scanJpeg(scanStraight(cv));
+    if (each) await each(buf, i, doc.numPages); else out.push(buf);
   }
   return out;
 }
-async function scanAdd(cls, tab, st, col, files) {
+async function scanAdd(cls, tab, st, col, files, onProg) {
   // Neutraler Dateiname: Die Zuordnung steht im Notenbuch (über feste Kennungen), nicht im Namen.
   // So bleibt alles richtig, wenn Klasse, Fach, Leistung oder Schüler umbenannt oder verschoben werden.
   for (const f of files) {
     const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
-    for (const buf of isPdf ? await scanPdf(f) : [await scanShrink(f)]) await scanPut(tab, st.id, col.id, buf);
+    if (isPdf) await scanPdf(f, async (buf, i, n) => { await scanPut(tab, st.id, col.id, buf); if (onProg) onProg(i, n); });
+    else await scanPut(tab, st.id, col.id, await scanShrink(f));
   }
   scanSync();
 }
@@ -4129,7 +4131,7 @@ async function scanDialog(cls, tab, st, col, onChange) {
       const files = [...inp.files]; inp.remove();
       if (!files.length) return;
       busy.textContent = 'Wird abgelegt …';
-      try { await scanAdd(cls, tab, st, col, files); } catch (e) { alert('Der Scan konnte nicht abgelegt werden: ' + e.message); }
+      try { await scanAdd(cls, tab, st, col, files, (i, n) => { busy.textContent = "Seite " + i + " von " + n + " wird abgelegt …"; }); } catch (e) { alert('Der Scan konnte nicht abgelegt werden: ' + e.message); }
       busy.textContent = ''; draw(); onChange();
     });
     box.after(inp); inp.click();
@@ -4205,7 +4207,7 @@ async function stackDialog(cls, tab, col) {
       const files = [...inp.files]; inp.remove();
       if (!files.length) return;
       busy.textContent = 'Wird abgelegt …';
-      try { await scanAdd(C(), T(), { id: STACK }, col, files); } catch (e) { alert('Der Scan konnte nicht abgelegt werden: ' + e.message); }
+      try { await scanAdd(C(), T(), { id: STACK }, col, files, (i, n) => { busy.textContent = "Seite " + i + " von " + n + " wird abgelegt …"; }); } catch (e) { alert('Der Scan konnte nicht abgelegt werden: ' + e.message); }
       busy.textContent = ''; reset(); draw();
     });
     box.after(inp); inp.click();
