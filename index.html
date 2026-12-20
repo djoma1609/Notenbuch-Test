@@ -4153,17 +4153,18 @@ async function scanDialog(cls, tab, st, col, onChange) {
 async function stackDialog(cls, tab, col) {
   const C = () => S.classes.find(x => x.id === cls.id) || cls, T = () => C().tabs.find(x => x.id === tab.id) || tab;
   const NKEY = KEY + '.stapeln';
-  let per = Math.max(1, Math.min(20, +localStorage.getItem(NKEY) || 3)), starts = new Set(), pick = {};
+  let per = Math.max(0, Math.min(20, Math.round(+localStorage.getItem(NKEY)) || 0)), starts = new Set(), pick = {};
   const urls = {}, box = h('div', {}), busy = h('span', { class: 'hint' }), sum = h('p', { class: 'hint', style: 'text-align:center' });
-  const nIn = h('input', { type: 'number', min: 1, max: 20, value: per, inputmode: 'numeric' });
+  const nIn = h('input', { type: 'number', min: 1, max: 20, value: per || '', placeholder: '–', inputmode: 'numeric', 'aria-label': 'Seiten je Arbeit, freiwillig' });
   const pagesNow = () => scanPages(T(), STACK, col.id), cnt = id => scanPages(T(), id, col.id).length;
-  const reset = () => { starts = new Set(pagesNow().filter((p, i) => i % per === 0).map(p => p.key)); pick = {}; };
+  const reset = () => { starts = new Set(pagesNow().filter((p, i) => per && i % per === 0).map(p => p.key)); pick = {}; };
   const plan = () => {   // Vorschlag: offene Schüler der Reihe nach; was die Lehrkraft selbst gewählt hat, geht vor
     const groups = [];
     pagesNow().forEach((p, i) => { if (!i || starts.has(p.key)) groups.push([]); groups[groups.length - 1].push(p); });
     const taken = new Set(groups.map(g => pick[g[0].key]).filter(Boolean));
     const queue = shownStudents(C()).filter(s => !cnt(s.id) && !taken.has(s.id));
-    return groups.map(g => ({ pages: g, sid: g[0].key in pick ? pick[g[0].key] : (queue.shift() || { id: '' }).id }));
+    const whole = !per && groups.length === 1 && groups[0].length > 1;   // noch nicht aufgeteilt: keinem Schüler vorschlagen
+    return groups.map(g => ({ pages: g, sid: g[0].key in pick ? pick[g[0].key] : whole ? '' : (queue.shift() || { id: '' }).id }));
   };
   const thumb = (b, name) => {
     (urls[name] || (urls[name] = scanBlobUrl(name))).then(u => { b.style.backgroundImage = 'url("' + u + '")'; }).catch(() => { b.classList.add('miss'); });
@@ -4185,7 +4186,7 @@ async function stackDialog(cls, tab, col) {
       sel.value = g.sid;
       sel.addEventListener('change', () => { pick[k0] = sel.value; draw(); });
       return h('div', { class: 'stk-g' + (g.sid === '!del' ? ' del' : '') },
-        h('div', { class: 'stk-h' }, sel, h('span', { class: 'stk-n' + (g.pages.length === per ? '' : ' off') }, pgs(g.pages.length))),
+        h('div', { class: 'stk-h' }, sel, h('span', { class: 'stk-n' + (!per || g.pages.length === per ? '' : ' off') }, pgs(g.pages.length))),
         h('div', { class: 'stk-p' }, g.pages.map((p, i) => {
           const idx = ++no;
           const b = h('button', { type: 'button', class: 'stk-t', 'aria-label': 'Seite ' + idx + (idx === 1 ? '' : i ? ': hier beginnt eine neue Arbeit' : ': gehört zur vorigen Arbeit') }, h('span', {}, idx));
@@ -4197,7 +4198,7 @@ async function stackDialog(cls, tab, col) {
   };
   nIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); nIn.blur(); } });
   nIn.addEventListener('change', () => {
-    per = Math.max(1, Math.min(20, Math.round(+nIn.value) || 3)); nIn.value = per;
+    per = Math.max(0, Math.min(20, Math.round(+nIn.value) || 0)); nIn.value = per || '';
     try { localStorage.setItem(NKEY, per); } catch (e) {}
     reset(); draw();
   });
@@ -4229,7 +4230,7 @@ async function stackDialog(cls, tab, col) {
     h('p', { class: 'hint', style: 'text-align:center' }, cls.name + ' · ' + tab.name + ' · ' + col.name),
     h('div', { class: 'scantools' }, scanBtn(async () => { await docScanner(C(), T(), col, STACK, null, true); reset(); draw(); }),
       iconBtn('image', 'Datei oder PDF auswählen', pickFile), busy),
-    h('label', { class: 'stk-per' }, h('span', {}, 'Seiten je Arbeit'), nIn), sum, box),
+    h('label', { class: 'stk-per' }, h('span', {}, 'Seiten je Arbeit (freiwillig)'), nIn), sum, box),
     [{ label: 'Abbrechen', value: null }, { label: 'Zuordnen', primary: true, fn: apply }]);
   Object.values(urls).forEach(p => p.then(u => URL.revokeObjectURL(u)).catch(() => {}));
   render();
