@@ -5089,7 +5089,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
   // (x, y) = Anfang des falschen Wortes auf der Grundlinie, w/h = Breite/Höhe des Wortes – alles als Anteil der Seite.
   (hide.r ? [] : d.r || []).forEach((e, i) => {
     if (e.pg !== pageKey) return;
-    const x0 = e.x * cv.width, x1 = (e.x + (e.w || 0.12)) * cv.width, y = e.y * cv.height, hh = Math.max(14, (e.h || 0.02) * cv.height);
+    // Der Unterstrich bleibt unter dem einen Wort (nicht quer über die Zeile) – höchstens 0,2 der Seitenbreite.
+    const x0 = e.x * cv.width, x1 = (e.x + Math.min(e.w || 0.12, 0.2)) * cv.width, y = e.y * cv.height, hh = Math.max(14, (e.h || 0.02) * cv.height);
     const wob = n => (((i + 3) * 9301 + n * 49297) % 233280) / 233280 - 0.5;
     ctx.save(); ctx.strokeStyle = HAND_INK; ctx.lineWidth = Math.max(2.5, size * 0.06); ctx.lineCap = 'round';
     // Unterstrich knapp unter der Grundlinie, Berichtigung dicht über dem Wort und etwas kleiner (sonst ragt sie in die Zeile darüber)
@@ -5097,7 +5098,11 @@ function examStamp(cv, ex, d, pageKey, grade) {
     ctx.quadraticCurveTo((x0 + x1) / 2, y + hh * 0.16 + wob(2) * 3, x1, y + hh * 0.08 + wob(3) * 2);
     ctx.stroke(); ctx.restore();
     // Berichtigung gut lesbar, auch wenn das Wort klein geschrieben ist
-    if (e.c) { const s = Math.max(18, size * 0.7, hh * 0.85) * (e.z || 1); handText(ctx, e.c, fitX(x0, handWidth(e.c, s, 50 + i), cv.width), y - hh * 0.98, s, 50 + i); }
+    if (e.c) {
+      const s = Math.max(18, size * 0.7, hh * 0.85) * (e.z || 1), w = handWidth(e.c, s, 50 + i), py = y - hh * 0.98;
+      // nicht auf schon gesetzte Anmerkungen schreiben: weiter nach rechts rücken (Wunsch der Lehrkraft, 21.12.2026)
+      handText(ctx, e.c, fitX(claim(fitX(x0, w, cv.width), py, w, s), w, cv.width), py, s, 50 + i);
+    }
   });
   const sp = (d.pos || {}).sum, sum = examSum(ex, d);
   if (sp && sp.pg === pageKey && sum != null) {
