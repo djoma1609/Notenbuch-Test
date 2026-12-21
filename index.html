@@ -5040,7 +5040,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
       const full = () => (e.t === 'f' || e.t === 'ff') ? e.t + (cc ? '  ' + cc : '') : cc;
       const wOf = (t, sz) => handWidth(t, sz, 70 + i);
       // Reicht der Platz bis zum Spaltenrand nicht, beginnt der Text am linken Rand der Spalte (die Zeile unter der Antwort ist frei).
-      if (wOf(full(), s) > colEnd - ex0) ex0 = (e.x < 0.5 ? 0.06 : 0.52) * cv.width;
+      if (wOf(full(), s) > colEnd - ex0) { ex0 = (e.x < 0.5 ? 0.105 : 0.525) * cv.width; s *= 0.8; y -= s * 0.18; }
       const avail = colEnd - ex0;
       if (wOf(full(), s) > avail) {
         s = Math.max(size * 0.6, s * avail / wOf(full(), s) * 0.97);
