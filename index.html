@@ -5003,6 +5003,7 @@ function emptyMark(q, o) {
   if (w < 0.015 || hh < 0.008) return m;
   return Object.assign(m, { y: +(y + hh).toFixed(4), w: +w.toFixed(4), h: +hh.toFixed(4) });
 }
+const SHOW_TASK_PTS = false;
 const markLabel = e => e.t === 'q' ? '?' : e.miss && e.c ? e.c : (e.t === 'f' || e.t === 'ff') ? e.t + (e.c ? '  ' + e.c : '') : '';
 function examStamp(cv, ex, d, pageKey, grade) {
   const ctx = cv.getContext('2d'), size = Math.max(28, cv.height * 0.03);
@@ -5043,7 +5044,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
   });
   ex.tasks.forEach((t, i) => {
     const pos = (d.pos || {})[t.id];
-    if (hide.pts || !pos || pos.pg !== pageKey || d.p[t.id] == null) return;
+    if (!SHOW_TASK_PTS || hide.pts || !pos || pos.pg !== pageKey || d.p[t.id] == null) return;   // Teilpunkte stehen nicht auf dem Blatt, nur die Gesamtpunkte (Wunsch der Lehrkraft, 21.12.2026)
     const txt = fmtP(d.p[t.id]) + '/' + fmtP(t.max), s = size * (pos.z || 1), py = pos.y * cv.height + s * 0.3;
     // Steht in derselben Zeile schon ein Haken oder f, das dasselbe sagt (voll oder null Punkte), steht die Zahl nur oben in der Summe.
     const same = mrows.filter(r => Math.abs(r.y - py) < size * 0.9);
@@ -5124,8 +5125,9 @@ const EXAM_SYSTEM = `Du hilfst einer Lehrkraft beim Korrigieren einer schriftlic
 - Punkte immer nur in ganzen oder halben Schritten, nie Viertelpunkte. Maßgeblich ist der Wert, der im Erwartungshorizont für diesen Teil steht (z. B. orange 1 Punkt je Umwandlung, grün 1½), nicht ein umgerechneter Wert.
 - Hat die Lehrkraft schon mit roter Farbe auf dem Blatt korrigiert (Haken, f, Punktzahl bei der Aufgabe), ist das nur ein Hinweis: erst selbst nach Erwartungshorizont werten, bei Abweichung in der Begründung kurz sagen, dass die Lehrkraft anders markiert hat.
 - Zahlen sorgfältig lesen: Bei durchgestrichenen oder überschriebenen Ergebnissen, Ziffern wie 1/7 und 21/24 genau hinsehen. Bleibt es unsicher, „unsicher“ markieren und im Zweifel für hart und mittel nicht zählen.
-- Haben beide Spalten Antworten, zählt die Spalte mit mehr Punkten; die andere wird nicht addiert.
+- Haben beide Spalten Antworten, zählt die Spalte mit mehr Punkten für die ganze Aufgabe (alle Teile derselben Nummer); die andere wird nicht addiert und Spalten werden nie je Teil gemischt.
 - Differenzierte Arbeit (wenn Stufen genannt sind): je Aufgabe erkennen, welche Stufe bearbeitet wurde, und in „stufe“ IMMER die Nummer ab 0 (leichteste) angeben (-1 nur, wenn keine Stufen genannt sind). Maßgeblich ist, was ausgefüllt ist, auch wenn das Kreuz fehlt oder anders sitzt. Die Spalte gilt immer für die GANZE Aufgabe mit allen Teilen (alle Teile mit derselben Aufgabennummer, z. B. 2a bis 2f), nie für einzelne Teile: Spalten innerhalb einer Aufgabennummer nie mischen, nicht je Teil die bessere nehmen. Welche Spalte: 1. die, in die die Lehrkraft schon eine Punktzahl geschrieben hat; 2. sonst die angekreuzte; 3. sind beide ausgefüllt oder beide angekreuzt, die Spalte, in der der Schüler für die ganze Aufgabe mehr Punkte erreicht – dann in der Begründung „beide Spalten bearbeitet“ sagen und unsicher auf true setzen, damit die Lehrkraft es ansieht. Bei Gleichstand oder wenn nichts ausgefüllt ist: die angekreuzte, sonst die leichteste. Punkte höchstens bis zur Höchstzahl dieser Stufe. Sind die Teilpunkte klar (z. B. je Teil 1,5), gelten genau diese: richtig = voller Teilwert, falsch = 0, keine Zwischenwerte ohne Grund. Ein falscher Ansatz oder Rechenweg bringt keinen Punkt für den Versuch: falsch ist falsch (Wunsch der Lehrkraft, 21.12.2026).
+- Anmerkungen auf dem Blatt sparsam und sauber (Wunsch der Lehrkraft, 21.12.2026): nur Haken und f an den Antworten, kein „?“ außer bei wirklich unlesbarer Schrift, keine Zusatztexte, die richtige Antwort nur bei einem f. Jede Markierung steht im freien Raum rechts neben der Antwort oder im Rand, nie auf der Schrift des Schülers und nie auf einer anderen Markierung oder Korrektur. Pro Zeile höchstens eine Markierung. Teilpunkte werden nicht auf das Blatt geschrieben.
 - Alle Orte als Anteil der aufrechten Seite (0 bis 1), seite = Seite der Schülerarbeit ab 1. Lies die Stellen genau am Bild ab.
 - Du machst nur Vorschläge; die Lehrkraft prüft und entscheidet.`;
 const EXAM_PLACE = { type: 'object', additionalProperties: false, required: ['seite', 'x', 'y'], properties: { seite: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' } } };
@@ -5344,8 +5346,11 @@ async function examAlign(col, list, key) {
     '\n\n' + use.map(x => 'Arbeit ' + x.kz + ':\n' + ex.tasks.map((t, i) => x.k.l[t.id] ? 'A' + (i + 1) + ': ' + x.k.l[t.id].join(' / ') +
       (x.k.lx && x.k.lx[t.id] && x.k.lx[t.id] !== t.max ? ' (von ' + x.k.lx[t.id] + ')' : '') + ' – ' + ((x.k.w || {})[t.id] || '') : null).filter(Boolean).join('\n')).join('\n\n');
   const raw = await examCall(EXAM_ALIGN_SYSTEM, EXAM_ALIGN_SCHEMA, [{ type: 'text', text }], key);
-  const done = [];
-  for (const a of raw.aenderungen || []) {
+  return examApplyChanges(col, use, raw.aenderungen, 'Abgleich');
+}
+function examApplyChanges(col, use, list, label) {
+  const ex = col.exam, done = [];
+  for (const a of list || []) {
     const x = use.find(u => u.kz === String(a.arbeit).trim().toUpperCase()), m = /^\s*A?\s*(\d+)\s*$/i.exec(String(a.aufgabe));
     const t = (m && ex.tasks[+m[1] - 1]) || ex.tasks.find(t => t.name === String(a.aufgabe).trim());
     if (!x || !t || !x.k.l[t.id]) continue;
@@ -5355,12 +5360,32 @@ async function examAlign(col, list, key) {
     if (nu.every((v, n) => v === old[n])) continue;
     const grund = String(a.grund || '').trim();
     x.k.l[t.id] = nu;
-    (x.k.w = x.k.w || {})[t.id] = 'Abgleich (vorher hart ' + fmtP(old[0]) + ' · mittel ' + fmtP(old[1]) + ' · weich ' + fmtP(old[2]) + '): ' + grund + ' – ' + (x.k.w[t.id] || '');
+    (x.k.w = x.k.w || {})[t.id] = label + ' (vorher hart ' + fmtP(old[0]) + ' · mittel ' + fmtP(old[1]) + ' · weich ' + fmtP(old[2]) + '): ' + grund + ' – ' + (x.k.w[t.id] || '');
     (x.k.u = x.k.u || {})[t.id] = true;
     Object.assign(x.k, examLevelK(col, x.k));
     done.push({ arbeit: x.kz, aufgabe: t.name, vorher: old, nachher: nu, grund });
   }
   return done;
+}
+/* Zweitprüfung (Wunsch der Lehrkraft, 21.12.2026): Eine zweite, unabhängige Prüferin sieht dieselben Blätter und das Ergebnis der ersten
+   und korrigiert nur klare Fehler. Geänderte Aufgaben werden gelb markiert, die alten Werte stehen in der Begründung. */
+const EXAM_REVIEW_SYSTEM = `Du bist die zweite, unabhängige Prüferin einer handschriftlichen Klausur. Eine erste Korrektur liegt vor (Punkte hart, mittel, weich mit Begründung je Aufgabe). Du siehst dieselben Blätter, den Erwartungshorizont und die Musterlösung. Prüfe jede Aufgabe selbst am Blatt und nenne nur klare Fehler der ersten Korrektur.
+Achte besonders auf:
+- Ziffern und Ergebnisse genau lesen; durchgestrichene und überschriebene Werte beachten.
+- Fehlende oder falsche Einheit; falsche Schreibweise (Komma, Nullen); Ergebnis nur abgeschrieben.
+- Die Spalte (z. B. orange oder grün) gilt für die GANZE Aufgabe mit allen Teilen derselben Nummer, nie je Teil gemischt: erst die Spalte mit Punktzahl der Lehrkraft, sonst die angekreuzte, sonst die mit mehr Punkten (dann unsicher sagen).
+- Sind die Teilpunkte im Erwartungshorizont klar, gelten genau diese: richtig = voller Teilwert, falsch = 0. Ein falscher Ansatz oder Rechenweg bringt keinen Punkt für den Versuch.
+- Rote Haken, Striche und Punktzahlen der Lehrkraft auf dem Blatt sind der Maßstab; widerspricht die erste Korrektur ihnen, ist sie falsch.
+- Immer hart ≤ mittel ≤ weich ≤ Höchstpunkte, nur ganze oder halbe Punkte.
+- Ändere nichts auf Verdacht. Im Zweifel bleibt der Wert der ersten Korrektur stehen.
+- „arbeit“ ist die Bezeichnung der Arbeit (S1, S2 …), „aufgabe“ A1, A2 … laut Erwartungshorizont, „grund“ ein kurzer Satz auf Deutsch, was am Blatt zu sehen ist.
+- Gib nur geänderte Aufgaben zurück; gibt es keine, eine leere Liste.`;
+async function examReview(cls, tab, st, col, pages, k, key) {
+  const ex = col.exam, kz = 'S' + (cls.students.indexOf(st) + 1), { content } = await examKIContent(cls, tab, st, col, pages);
+  content.push({ type: 'text', text: 'Erste Korrektur von Arbeit ' + kz + ':\n' + ex.tasks.map((t, i) => k.l[t.id] ? 'A' + (i + 1) + ' „' + t.name + '“: hart/mittel/weich ' +
+    k.l[t.id].join(' / ') + (k.lx && k.lx[t.id] && k.lx[t.id] !== t.max ? ' (von ' + k.lx[t.id] + ')' : '') + ' – ' + ((k.w || {})[t.id] || '') : null).filter(Boolean).join('\n') });
+  const raw = await examCall(EXAM_REVIEW_SYSTEM, EXAM_ALIGN_SCHEMA, content, key);
+  return examApplyChanges(col, [{ kz, k }], raw.aenderungen, 'Zweitprüfung');
 }
 /* Schickt Erwartungshorizont, Musterlösung und Seiten an die KI – ohne Namen, die Arbeit heißt nur S1, S2 … */
 async function examAskKI(cls, tab, st, col, pages, key) {
@@ -5538,9 +5563,10 @@ async function directRun(cls, tab, col, studs, key, via, say) {
     const kz = 'S' + (cls.students.indexOf(st) + 1);
     for (let n = 0; ; n++) {
       try {
-        const k = await examAskKI(cls, tab, st, col, scanPages(tab, st.id, col.id), key);
+        const pgs = scanPages(tab, st.id, col.id), k = await examAskKI(cls, tab, st, col, pgs, key);
+        try { await examReview(cls, tab, st, col, pgs, k, key); } catch (e) { if (/Zugangscode|Zugangsschlüssel|Guthaben/.test(e.message)) throw e; }   // Zweitprüfung ist eine Zugabe: scheitert sie, bleibt die erste Korrektur
         if (!getCell(tab, st.id, col.id + ':p')) { setCell(tab, st.id, col.id + ':k', k); save(); }
-        got++; say(got + ' von ' + studs.length + ' Arbeiten fertig …');
+        got++; say(got + ' von ' + studs.length + ' Arbeiten fertig (mit Zweitprüfung) …');
         return;
       } catch (e) {
         if (/Zu viele/.test(e.message) && n < 3) { await new Promise(r => setTimeout(r, 20000)); continue; }
