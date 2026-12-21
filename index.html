@@ -5035,12 +5035,14 @@ function examStamp(cv, ex, d, pageKey, grade) {
     const ok = e.t !== 'q' && !e.miss && !(e.t === 'f' || e.t === 'ff');
     if (ok && done.some(r => Math.abs(r.y - y) < size * 0.6 && Math.abs(r.x - e.x * cv.width) < size * 2.6)) return;
     // Text bleibt in seiner Spalte (Vorlage: links endet an der Mitte) und läuft nicht über Tabellenlinien: erst kleiner, dann nur das Ergebnis.
-    const colEnd = (e.x < 0.5 ? 0.49 : 0.97) * cv.width, ex0 = e.x * cv.width;
+    const colEnd = (e.x < 0.5 ? 0.49 : 0.97) * cv.width; let ex0 = e.x * cv.width;
     if (label && (e.t === 'f' || e.t === 'ff' || (e.miss && e.c))) {
       const full = () => (e.t === 'f' || e.t === 'ff') ? e.t + (cc ? '  ' + cc : '') : cc;
       const wOf = (t, sz) => handWidth(t, sz, 70 + i);
+      // Reicht der Platz bis zum Spaltenrand nicht, beginnt der Text am linken Rand der Spalte (die Zeile unter der Antwort ist frei).
+      if (wOf(full(), s) > colEnd - ex0) ex0 = (e.x < 0.5 ? 0.06 : 0.52) * cv.width;
       const avail = colEnd - ex0;
-      if (avail > size * 2 && wOf(full(), s) > avail) {
+      if (wOf(full(), s) > avail) {
         s = Math.max(size * 0.6, s * avail / wOf(full(), s) * 0.97);
         if (wOf(full(), s) > avail && cc && cc.includes('=')) cc = cc.slice(cc.lastIndexOf('=') + 1).trim();
         if (wOf(full(), s) > avail && cc && cc.length > 12) cc = cc.slice(0, 11).trim() + '…';
