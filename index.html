@@ -5039,13 +5039,12 @@ function examStamp(cv, ex, d, pageKey, grade) {
     if (label && (e.t === 'f' || e.t === 'ff' || (e.miss && e.c))) {
       const full = () => (e.t === 'f' || e.t === 'ff') ? e.t + (cc ? '  ' + cc : '') : cc;
       const wOf = (t, sz) => handWidth(t, sz, 70 + i);
-      // Reicht der Platz bis zum Spaltenrand nicht, beginnt der Text am linken Rand der Spalte (die Zeile unter der Antwort ist frei).
-      if (wOf(full(), s) > colEnd - ex0) { ex0 = (e.x < 0.5 ? 0.105 : 0.525) * cv.width; s *= 0.8; y -= s * 0.18; }
-      const avail = colEnd - ex0;
-      if (wOf(full(), s) > avail) {
-        s = Math.max(size * 0.6, s * avail / wOf(full(), s) * 0.97);
+      // Reicht der Platz bis zum Spaltenrand nicht: nur das Ergebnis, sonst nur das f (die Lösung steht im Vorschlag neben dem Blatt).
+      // Lange Texte lagen sonst auf der Schrift der Schüler oder über Tabellenlinien (Wunsch der Lehrkraft, 21.12.2026).
+      if (!e.miss) {
+        const avail = colEnd - ex0;
         if (wOf(full(), s) > avail && cc && cc.includes('=')) cc = cc.slice(cc.lastIndexOf('=') + 1).trim();
-        if (wOf(full(), s) > avail && cc && cc.length > 12) cc = cc.slice(0, 11).trim() + '…';
+        if (wOf(full(), s) > avail) cc = '';
       }
       label = full();
     }
