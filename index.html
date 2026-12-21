@@ -5044,13 +5044,17 @@ function examStamp(cv, ex, d, pageKey, grade) {
       if (!e.miss) {
         const avail = colEnd - ex0;
         if (wOf(full(), s) > avail && cc && cc.includes('=')) cc = cc.slice(cc.lastIndexOf('=') + 1).trim();
-        if (wOf(full(), s) > avail) cc = '';
+        if (wOf(full(), s) > avail) {
+          cc = '';
+          // Ein einzelnes f neben einem Haken derselben Antwort widerspricht sich und sagt nichts: weglassen.
+          if (done.some(r => r.ok && Math.abs(r.y - y) < size * 1.7)) return;
+        }
       }
       label = full();
     }
     const x = fitX(ex0, label ? handWidth(label, s, 70 + i) : s * 0.6, cv.width);
     boxes.push({ x, y: y - s * 0.8, w: label ? handWidth(label, s, 70 + i) : s * 0.6, h: s });
-    done.push({ x: e.x * cv.width, y });
+    done.push({ x: e.x * cv.width, y, ok });
     if (e.t !== 'q' && !e.miss) mrows.push({ y, ok: !(e.t === 'f' || e.t === 'ff') });
     // f = falsch, ff = Folgefehler; c = richtige Antwort, die daneben geschrieben wird (am Ausgangspunkt eines Folgefehlers)
     if (e.t === 'q') { handText(ctx, '?', x, y, s, 70 + i); return; }   // ? = unklar
