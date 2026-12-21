@@ -5009,6 +5009,16 @@ function examStamp(cv, ex, d, pageKey, grade) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);   // scanDraw lässt die Drehung stehen
   // Haken (richtig) und f (falsch) neben jeder Teilantwort; (x, y) = links auf der Grundlinie. z = Größe (1 = normal).
   const g = (S.settings.hand || {}).g || {}, hide = d.hide || {};   // ausgeblendete Anmerkungen bleiben gespeichert
+  // Belegte Stellen merken, damit Punkte und Anmerkungen nie übereinander geschrieben werden (Wunsch der Lehrkraft, 21.12.2026)
+  const boxes = [], mrows = [];
+  const claim = (x, y, w, s) => {
+    for (let n = 0; n < 6; n++) {
+      const b = boxes.find(r => x < r.x + r.w && x + w > r.x && y - s * 0.8 < r.y + r.h && y + s * 0.2 > r.y);
+      if (!b) break;
+      x = b.x + b.w + s * 0.15;
+    }
+    boxes.push({ x, y: y - s * 0.8, w, h: s }); return x;
+  };
   (hide.m ? [] : d.m || []).forEach((e, i) => {
     if (e.pg !== pageKey) return;
     if (isLine(e)) {
@@ -5021,6 +5031,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
     // zufällige Schrägstriche und ließen sich nicht löschen (Wunsch der Lehrkraft, 08.12.2026). Das f steht jetzt direkt neben der Antwort.
     const label = markLabel(e);
     const x = fitX(e.x * cv.width, label ? handWidth(label, s, 70 + i) : s * 0.6, cv.width);
+    boxes.push({ x, y: y - s * 0.8, w: label ? handWidth(label, s, 70 + i) : s * 0.6, h: s });
+    if (e.t !== 'q' && !e.miss) mrows.push({ y, ok: !(e.t === 'f' || e.t === 'ff') });
     // f = falsch, ff = Folgefehler; c = richtige Antwort, die daneben geschrieben wird (am Ausgangspunkt eines Folgefehlers)
     if (e.t === 'q') { handText(ctx, '?', x, y, s, 70 + i); return; }   // ? = unklar
     if (e.miss && e.c) { handText(ctx, e.c, x, y, s, 90 + i); return; }   // „4c fehlt“ ohne f
@@ -5032,8 +5044,13 @@ function examStamp(cv, ex, d, pageKey, grade) {
   ex.tasks.forEach((t, i) => {
     const pos = (d.pos || {})[t.id];
     if (hide.pts || !pos || pos.pg !== pageKey || d.p[t.id] == null) return;
-    const txt = fmtP(d.p[t.id]) + '/' + fmtP(t.max), s = size * (pos.z || 1);
-    handText(ctx, txt, fitX(pos.x * cv.width, handWidth(txt, s, i + 1), cv.width), pos.y * cv.height + s * 0.3, s, i + 1);
+    const txt = fmtP(d.p[t.id]) + '/' + fmtP(t.max), s = size * (pos.z || 1), py = pos.y * cv.height + s * 0.3;
+    // Steht in derselben Zeile schon ein Haken oder f, das dasselbe sagt (voll oder null Punkte), steht die Zahl nur oben in der Summe.
+    const same = mrows.filter(r => Math.abs(r.y - py) < size * 0.9);
+    if (same.length && same.every(r => r.ok) && d.p[t.id] >= t.max) return;
+    if (same.length && same.every(r => !r.ok) && d.p[t.id] === 0) return;
+    const w = handWidth(txt, s, i + 1), px = claim(fitX(pos.x * cv.width, w, cv.width), py, w, s);
+    handText(ctx, txt, fitX(px, w, cv.width), py, s, i + 1);
   });
   // Mit dem Stift frei geschrieben (Vollbild): Striche als Anteil der Seite.
   if (!hide.ink) (d.ink || []).forEach(k => {
