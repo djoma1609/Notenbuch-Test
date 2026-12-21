@@ -5585,15 +5585,16 @@ async function directRun(cls, tab, col, studs, key, via, say) {
 /* Wie bei der direkten Korrektur: Am Schluss gleicht Korrifix die Arbeiten einer Leistung aneinander an (gelb markiert). */
 /* Schlusskontrolle (Wunsch der Lehrkraft, 21.12.2026): Die App prüft zum Schluss jede Arbeit, besonders an Notengrenzen.
    1. Rechnen: Punkte nur ganz oder halb, nie über dem Höchstwert, hart ≤ mittel ≤ weich; Korrekturen gelb markiert, mit Hinweis.
-   2. Liegt eine Arbeit knapp an einer Notengrenze und hatte noch keine Zweitprüfung, prüft sie eine zweite Instanz am Blatt. */
+   2. Jede Arbeit ohne Zweitprüfung (beim Sammelauftrag alle) prüft eine zweite Instanz am Blatt, vier gleichzeitig. */
 async function examFinalCheck(cls, tab, col, key, via) {
   const ex = col.exam; let fixed = 0, rev = 0;
   kiVia = via === 'server' ? 'proxy' : 'direct';
   try {
+    const jobs = [];   // Zweitprüfung für alle Arbeiten, die noch keine hatten (Wunsch der Lehrkraft, 21.12.2026); vier gleichzeitig
     for (const st of cls.students) {
       const c = getCell(tab, st.id, col.id + ':k');
       if (!c || !c.v || !c.v.l || getCell(tab, st.id, col.id + ':p')) continue;
-      const k = examCopy(c.v); let ch = 0, rv = false;
+      const k = examCopy(c.v); let ch = 0;
       ex.tasks.forEach(t => {
         const L = k.l[t.id]; if (!L) return;
         const max = (k.lx && k.lx[t.id]) || t.max, half = v => Math.max(0, Math.min(max, Math.round((+v || 0) * 2) / 2));
@@ -5604,14 +5605,23 @@ async function examFinalCheck(cls, tab, col, key, via) {
         ch++;
       });
       if (ch) { Object.assign(k, examLevelK(col, k)); fixed++; }
-      if (!k.rv && examClose(ex, k.p)) {
-        try { await examReview(cls, tab, st, col, scanPages(tab, st.id, col.id), k, key); k.rv = true; rv = true; rev++; }
-        catch (e) { if (/Zugangscode|Zugangsschlüssel|Guthaben/.test(e.message)) throw e; }
-      }
-      if (ch || rv) { setCell(tab, st.id, col.id + ':k', k); save(); }
+      if (ch) { setCell(tab, st.id, col.id + ':k', k); save(); }
+      if (!k.rv) jobs.push({ st, k });
     }
+    let next = 0, halt = null;
+    const worker = async () => {
+      while (!halt && next < jobs.length) {
+        const { st, k } = jobs[next++];
+        try {
+          await examReview(cls, tab, st, col, scanPages(tab, st.id, col.id), k, key); k.rv = true; rev++;
+          if (!getCell(tab, st.id, col.id + ':p')) { setCell(tab, st.id, col.id + ':k', k); save(); }
+        } catch (e) { if (/Zugangscode|Zugangsschlüssel|Guthaben/.test(e.message)) halt = halt || e; }
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    if (halt) throw halt;
   } finally { kiVia = null; }
-  return 'Schlusskontrolle: ' + (fixed ? fixed + (fixed === 1 ? ' Arbeit berichtigt' : ' Arbeiten berichtigt') : 'Rechnung stimmt') + (rev ? ', ' + rev + (rev === 1 ? ' Arbeit an der Notengrenze zweitgeprüft' : ' Arbeiten an der Notengrenze zweitgeprüft') : '');
+  return 'Schlusskontrolle: ' + (fixed ? fixed + (fixed === 1 ? ' Arbeit berichtigt' : ' Arbeiten berichtigt') : 'Rechnung stimmt') + (rev ? ', ' + rev + (rev === 1 ? ' Arbeit zweitgeprüft' : ' Arbeiten zweitgeprüft') : '');
 }
 async function batchAlign(cls, tab, col, key, via) {
   const a = await batchAlignCore(cls, tab, col, key, via);
