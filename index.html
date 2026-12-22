@@ -5068,7 +5068,7 @@ function behindBlank(map, px, py, s, hi) {
   if (!best) return null;
   let x = best.x1 + 2, free = x;
   const end = Math.min(hi, best.x1 + map.W * 0.1);
-  while (x < end && x - free < s * 0.3) { if (map.dark(x, best.y - s * 0.6, x + 2, best.y - 4) > 0) free = x + 2; x += 2; }   // über die Einheit („mm“) hinweg
+  while (x < end && x - free < s * 0.3) { if (map.dark(x, best.y - s * 0.34, x + 2, best.y - 4) > 0) free = x + 2; x += 2; }   // über die Einheit („mm“) hinweg
   return { x: Math.min(free + s * 0.15, hi - s * 0.6), y: best.y };
 }
 /* Kurze, frei stehende Striche mit etwas Gedrucktem rechts daneben = Felder, in die die Punkte gehören. */
