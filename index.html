@@ -5037,7 +5037,7 @@ function pointBlanks(map) {
       const end = x - gap + 1, L = end - x0, a = x0; x0 = -1; gap = 0;
       if (L < W * 0.028 || L > W * 0.065) continue;
       if (share(a, y - H * 0.012, end, y - 4) > 0.04 || share(a, y + 6, end, y + H * 0.007) > 0.06) continue;
-      if (share(a - W * 0.01, y - 3, a - 4, y + 3) > 0.12) continue;
+      if (share(a - W * 0.09, y - H * 0.011, a - 6, y - 3) > 0.02) continue;   // Antwortlücken haben direkt davor Text, das Punktefeld nicht
       const r = share(end + 4, y - H * 0.011, end + W * 0.045, y);
       if (r < 0.04 || r > 0.4) continue;
       if (!out.some(f => Math.abs(f.y - y) < 10 && a < f.x + f.w && end > f.x)) out.push({ x: a, y, w: L });
@@ -5105,7 +5105,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
           if (w > avail) s *= Math.max(0.72, avail / w);
           return wOf(full(), s) <= avail + 1;
         };
-        if (!fitIn() && cc && cc.includes('=')) { ex0 = e.x * cv.width; cc = cc.slice(cc.lastIndexOf('=') + 1).trim(); }
+        if (cc && cc.includes('=') && ex0 + wOf(full(), s) > colEnd) cc = cc.slice(cc.lastIndexOf('=') + 1).trim();   // lange Rechnungen: nur das Ergebnis
         if (!fitIn()) {
           cc = ''; ex0 = e.x * cv.width; s = size * 0.95 * (e.z || 1);
           // Ein einzelnes f neben einem Haken derselben Antwort widerspricht sich und sagt nichts: weglassen.
@@ -5131,17 +5131,19 @@ function examStamp(cv, ex, d, pageKey, grade) {
   });
   // Punkte je Aufgabe in das freie Feld „___ / 6 P“ über der Aufgabe; Teilaufgaben mit demselben Feld werden zusammengezählt.
   if (!hide.pts && map) {
-    const blanks = pointBlanks(map), LV = examLevels(ex), sums = new Map();
-    ex.tasks.forEach(t => {
-      const pos = (d.pos || {})[t.id];
-      if (!pos || pos.pg !== pageKey) return;
-      const above = blanks.filter(f => f.y < pos.y * cv.height + size * 0.3);
+    const blanks = pointBlanks(map), LV = examLevels(ex), sums = new Map(), groups = new Map();
+    ex.tasks.forEach(t => { const key = String(t.name || t.id).replace(/(\d)\s*[a-z]\)?$/i, '$1'); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(t); });
+    groups.forEach(list => {   // eine Aufgabe mit allen Teilaufgaben hat ein gemeinsames Feld in ihrer Kopfzeile
+      const here = list.map(t => (d.pos || {})[t.id]).filter(p => p && p.pg === pageKey);
+      if (!here.length) return;
+      const top = Math.min(...here.map(p => p.y)) * cv.height + size * 0.3, above = blanks.filter(f => f.y < top && top - f.y < cv.height * 0.13);
       if (!above.length) return;
-      const low = Math.max(...above.map(f => f.y)), row = above.filter(f => low - f.y < cv.height * 0.012).sort((p, q) => p.x - q.x);
-      const lv = LV ? ((d.lv || {})[t.id] == null ? LV.length - 1 : d.lv[t.id]) : 0, f = row[Math.min(lv, row.length - 1)];
-      const o = sums.get(f) || { p: 0, open: false };
-      if (d.p[t.id] == null) o.open = true; else o.p += d.p[t.id];
-      sums.set(f, o);
+      const low = Math.max(...above.map(f => f.y)), row = above.filter(f => low - f.y < cv.height * 0.012);
+      const lv = LV ? ((d.lv || {})[list[0].id] == null ? LV.length - 1 : d.lv[list[0].id]) : 0;
+      // Zweispaltige Vorlage: leichte Stufe links, schwere rechts. Steht im richtigen Feld schon etwas, bleibt es leer.
+      const f = LV ? row.find(f => (f.x + f.w / 2 < cv.width / 2) === (lv === 0)) : row[0];
+      if (!f || list.some(t => d.p[t.id] == null)) return;
+      sums.set(f, { p: list.reduce((n, t) => n + d.p[t.id], 0), open: false });
     });
     let n = 0;
     sums.forEach((o, f) => {
