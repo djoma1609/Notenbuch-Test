@@ -5050,7 +5050,7 @@ function answerBlanks(map) {
       if (on) { if (x0 < 0) x0 = x; gap = 0; continue; }
       if (x0 < 0 || (++gap <= 3 && x < W)) continue;
       const end = x - gap + 1, L = end - x0, a = x0; x0 = -1; gap = 0;
-      if (L < W * 0.05 || L > W * 0.19 || map.share(a, y - 9, end, y - 5) > 0.2) continue;
+      if (L < W * 0.05 || L > W * 0.19 || map.share(a, y - 9, end, y - 5) > 0.5) continue;
       const o = out.find(b => Math.abs(b.y - y) < 8 && a < b.x1 && end > b.x0);
       if (!o) out.push({ x0: a, x1: end, y });
     }
@@ -5062,7 +5062,7 @@ function behindBlank(map, px, py, s, hi) {
   let best = null, bc = 1e9;
   for (const b of answerBlanks(map)) {
     const dy = Math.abs(b.y - py);
-    if (dy > map.H * 0.014 || px < b.x0 || px > b.x1 + map.W * 0.13) continue;
+    if (dy > map.H * 0.018 || px < b.x0 || px > b.x1 + map.W * 0.13) continue;
     const c = dy * 4 + Math.abs(px - b.x1); if (c < bc) { bc = c; best = b; }
   }
   if (!best) return null;
@@ -5112,16 +5112,16 @@ function examStamp(cv, ex, d, pageKey, grade) {
   };
   // Liegt ein Zeichen auf Schrift, Linie oder einer anderen Anmerkung, rückt es auf die nächste freie Stelle in seiner Nähe.
   const freeSpot = (x, y, w, s, lo, hi) => {
-    if (!map) return { x, y };
+    if (!map) return { x, y, c: 0 };
     const hit = (px, py) => boxes.some(r => px < r.x + r.w && px + w > r.x && py - s * 0.7 < r.y + r.h && py + s * 0.1 > r.y);
     const cost = (px, py) => map.dark(px, py - s * 0.66, px + w, py + s * 0.08) / (s * s) + (hit(px, py) ? 10 : 0) + 0.035 * Math.abs(py - y) / s + 0.014 * Math.abs(px - x) / s;
     let best = { x, y }, c = cost(x, y);
-    if (c < 0.025) return best;
+    if (c < 0.025) return Object.assign(best, { c });
     for (let j = -12; j <= 12; j++) for (let i = -8; i <= 10; i++) {
       const py = y + j * s * 0.1, px = Math.max(lo, Math.min(x + i * s * 0.25, hi - w));
       const n = cost(px, py); if (n < c - 0.008) { c = n; best = { x: px, y: py }; }
     }
-    return best;
+    return Object.assign(best, { c });
   };
   (hide.m ? [] : d.m || []).forEach((e, i) => {
     if (e.pg !== pageKey) return;
@@ -5182,10 +5182,14 @@ function examStamp(cv, ex, d, pageKey, grade) {
       }
       label = full();
     }
-    const wide = label ? handWidth(label, s, 70 + i) : s * 0.6, y0 = e.y * cv.height;
-    let x = fitX(ex0, wide, cv.width);
-    if (cell) x = Math.max(colStart, Math.min(x, colEnd - wide));
-    if (!e.fix && !e.own) ({ x, y } = freeSpot(x, y, wide, s, colStart, cell ? colEnd : Math.max(colEnd, x + wide)));
+    let wide = label ? handWidth(label, s, 70 + i) : s * 0.6;
+    const y0 = e.y * cv.height, sy = y;
+    const place = () => { let q = fitX(ex0, wide, cv.width); if (cell) q = Math.max(colStart, Math.min(q, colEnd - wide));
+      return auto ? freeSpot(q, sy, wide, s, colStart, cell ? colEnd : Math.max(colEnd, q + wide)) : { x: q, y: sy, c: 0 }; };
+    let spot = place();
+    // Ist ringsum kein Platz frei (dichter Text bei Sachaufgaben), lieber etwas kleiner schreiben als über den Text.
+    while (label && auto && spot.c > 0.09 && s > size * 0.95 * zz * 0.66) { s *= 0.85; wide = handWidth(label, s, 70 + i); spot = place(); }
+    const x = spot.x; y = spot.y;
     EXAM_SHIFT.set(e, [x / cv.width - e.x, (y - y0) / cv.height, s / (size * 0.95 * (e.z || 1))]);
     boxes.push({ x, y: y - s * 0.8, w: wide, h: s });
     done.push({ x: e.x * cv.width, y: y0, ok });
