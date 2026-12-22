@@ -5006,8 +5006,8 @@ function emptyMark(q, o) {
 /* Dunkle Stellen des Scans (Linien, Schrift) als Summentafel: Anmerkungen rücken damit auf freie Flächen,
    und die freien Punktefelder („___ / 6 P“) lassen sich finden (Wunsch der Lehrkraft, 22.12.2026). */
 const EXAM_SHIFT = new WeakMap();   // wie weit eine Anmerkung beim Zeichnen verschoben wurde (Anteil der Seite)
-function inkMap(cv, key) {
-  if (cv._ink && cv._ink.key === key) return cv._ink;
+function darkMap(cv, key) {
+  if (cv._dark && cv._dark.key === key) return cv._dark;
   const W = cv.width, H = cv.height;
   let px;
   try { px = cv.getContext('2d').getImageData(0, 0, W, H).data; } catch (e) { return null; }
@@ -5022,7 +5022,7 @@ function inkMap(cv, key) {
   const cx = x => Math.max(0, Math.min(W, Math.round(x))), cy = y => Math.max(0, Math.min(H, Math.round(y)));
   const dark = (x0, y0, x1, y1) => { const a = cx(x0), b = cy(y0), c = cx(x1), d = cy(y1); return sum[d * (W + 1) + c] - sum[b * (W + 1) + c] - sum[d * (W + 1) + a] + sum[b * (W + 1) + a]; };
   const share = (x0, y0, x1, y1) => dark(x0, y0, x1, y1) / Math.max(1, (cx(x1) - cx(x0)) * (cy(y1) - cy(y0)));
-  return (cv._ink = { key, W, H, m, dark, share, blanks: null });
+  return (cv._dark = { key, W, H, m, dark, share, blanks: null });
 }
 /* Kurze, frei stehende Striche mit etwas Gedrucktem rechts daneben = Felder, in die die Punkte gehören. */
 function pointBlanks(map) {
@@ -5049,7 +5049,7 @@ const markLabel = e => e.t === 'q' ? '?' : e.miss && e.c ? e.c : (e.t === 'f' ||
 function examStamp(cv, ex, d, pageKey, grade) {
   const ctx = cv.getContext('2d'), size = Math.max(28, cv.height * 0.03);
   ctx.setTransform(1, 0, 0, 1, 0, 0);   // scanDraw lässt die Drehung stehen
-  const map = inkMap(cv, pageKey + '|' + cv.width + 'x' + cv.height + '|' + (cv._deg || 0));   // vor dem ersten Strich lesen
+  const map = darkMap(cv, pageKey + '|' + cv.width + 'x' + cv.height + '|' + (cv._deg || 0));   // vor dem ersten Strich lesen
   // Haken (richtig) und f (falsch) neben jeder Teilantwort; (x, y) = links auf der Grundlinie. z = Größe (1 = normal).
   const g = (S.settings.hand || {}).g || {}, hide = d.hide || {};   // ausgeblendete Anmerkungen bleiben gespeichert
   // Belegte Stellen merken, damit Punkte und Anmerkungen nie übereinander geschrieben werden (Wunsch der Lehrkraft, 21.12.2026)
