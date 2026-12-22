@@ -4069,7 +4069,7 @@ function docScanner(cls, tab, col, sid, opt, noStack) {
 function scanDraw(cv, img, deg) {
   const r = ((deg % 360) + 360) % 360, side = r === 90 || r === 270, w = img.naturalWidth, hgt = img.naturalHeight;
   cv.width = side ? hgt : w; cv.height = side ? w : hgt;
-  const ctx = cv.getContext('2d');
+  const ctx = cv.getContext('2d'); cv._deg = r;
   ctx.translate(cv.width / 2, cv.height / 2); ctx.rotate(r * Math.PI / 180); ctx.drawImage(img, -w / 2, -hgt / 2);
 }
 /* Wartende Bilder hochladen und entfernte Dateien in der OneDrive löschen. */
@@ -5003,11 +5003,53 @@ function emptyMark(q, o) {
   if (w < 0.015 || hh < 0.008) return m;
   return Object.assign(m, { y: +(y + hh).toFixed(4), w: +w.toFixed(4), h: +hh.toFixed(4) });
 }
-const SHOW_TASK_PTS = false;
+/* Dunkle Stellen des Scans (Linien, Schrift) als Summentafel: Anmerkungen rücken damit auf freie Flächen,
+   und die freien Punktefelder („___ / 6 P“) lassen sich finden (Wunsch der Lehrkraft, 22.12.2026). */
+const EXAM_SHIFT = new WeakMap();   // wie weit eine Anmerkung beim Zeichnen verschoben wurde (Anteil der Seite)
+function inkMap(cv, key) {
+  if (cv._ink && cv._ink.key === key) return cv._ink;
+  const W = cv.width, H = cv.height;
+  let px;
+  try { px = cv.getContext('2d').getImageData(0, 0, W, H).data; } catch (e) { return null; }
+  const m = new Uint8Array(W * H), sum = new Int32Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) {
+    let row = 0;
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x; if (px[i * 4 + 1] < 160) { m[i] = 1; row++; }
+      sum[(y + 1) * (W + 1) + x + 1] = sum[y * (W + 1) + x + 1] + row;
+    }
+  }
+  const cx = x => Math.max(0, Math.min(W, Math.round(x))), cy = y => Math.max(0, Math.min(H, Math.round(y)));
+  const dark = (x0, y0, x1, y1) => { const a = cx(x0), b = cy(y0), c = cx(x1), d = cy(y1); return sum[d * (W + 1) + c] - sum[b * (W + 1) + c] - sum[d * (W + 1) + a] + sum[b * (W + 1) + a]; };
+  const share = (x0, y0, x1, y1) => dark(x0, y0, x1, y1) / Math.max(1, (cx(x1) - cx(x0)) * (cy(y1) - cy(y0)));
+  return (cv._ink = { key, W, H, m, dark, share, blanks: null });
+}
+/* Kurze, frei stehende Striche mit etwas Gedrucktem rechts daneben = Felder, in die die Punkte gehören. */
+function pointBlanks(map) {
+  if (map.blanks) return map.blanks;
+  const { W, H, m, share } = map, out = [];
+  for (let y = Math.round(H * 0.02); y < H * 0.98; y++) {
+    let x0 = -1, gap = 0;
+    for (let x = 0; x <= W; x++) {
+      const on = x < W && m[y * W + x];
+      if (on) { if (x0 < 0) x0 = x; gap = 0; continue; }
+      if (x0 < 0 || (++gap <= 2 && x < W)) continue;
+      const end = x - gap + 1, L = end - x0, a = x0; x0 = -1; gap = 0;
+      if (L < W * 0.028 || L > W * 0.065) continue;
+      if (share(a, y - H * 0.012, end, y - 4) > 0.04 || share(a, y + 6, end, y + H * 0.007) > 0.06) continue;
+      if (share(a - W * 0.01, y - 3, a - 4, y + 3) > 0.12) continue;
+      const r = share(end + 4, y - H * 0.011, end + W * 0.045, y);
+      if (r < 0.04 || r > 0.4) continue;
+      if (!out.some(f => Math.abs(f.y - y) < 10 && a < f.x + f.w && end > f.x)) out.push({ x: a, y, w: L });
+    }
+  }
+  return (map.blanks = out);
+}
 const markLabel = e => e.t === 'q' ? '?' : e.miss && e.c ? e.c : (e.t === 'f' || e.t === 'ff') ? e.t + (e.c ? '  ' + e.c : '') : '';
 function examStamp(cv, ex, d, pageKey, grade) {
   const ctx = cv.getContext('2d'), size = Math.max(28, cv.height * 0.03);
   ctx.setTransform(1, 0, 0, 1, 0, 0);   // scanDraw lässt die Drehung stehen
+  const map = inkMap(cv, pageKey + '|' + cv.width + 'x' + cv.height + '|' + (cv._deg || 0));   // vor dem ersten Strich lesen
   // Haken (richtig) und f (falsch) neben jeder Teilantwort; (x, y) = links auf der Grundlinie. z = Größe (1 = normal).
   const g = (S.settings.hand || {}).g || {}, hide = d.hide || {};   // ausgeblendete Anmerkungen bleiben gespeichert
   // Belegte Stellen merken, damit Punkte und Anmerkungen nie übereinander geschrieben werden (Wunsch der Lehrkraft, 21.12.2026)
@@ -5019,6 +5061,19 @@ function examStamp(cv, ex, d, pageKey, grade) {
       x = b.x + b.w + s * 0.15;
     }
     boxes.push({ x, y: y - s * 0.8, w, h: s }); return x;
+  };
+  // Liegt ein Zeichen auf Schrift, Linie oder einer anderen Anmerkung, rückt es auf die nächste freie Stelle in seiner Nähe.
+  const freeSpot = (x, y, w, s, lo, hi) => {
+    if (!map) return { x, y };
+    const hit = (px, py) => boxes.some(r => px < r.x + r.w && px + w > r.x && py - s * 0.7 < r.y + r.h && py + s * 0.1 > r.y);
+    const cost = (px, py) => map.dark(px, py - s * 0.66, px + w, py + s * 0.08) / (s * s) + (hit(px, py) ? 10 : 0) + 0.035 * Math.abs(py - y) / s + 0.014 * Math.abs(px - x) / s;
+    let best = { x, y }, c = cost(x, y);
+    if (c < 0.025) return best;
+    for (let j = -12; j <= 12; j++) for (let i = -8; i <= 10; i++) {
+      const py = y + j * s * 0.1, px = Math.max(lo, Math.min(x + i * s * 0.25, hi - w));
+      const n = cost(px, py); if (n < c - 0.008) { c = n; best = { x: px, y: py }; }
+    }
+    return best;
   };
   (hide.m ? [] : d.m || []).forEach((e, i) => {
     if (e.pg !== pageKey) return;
@@ -5035,26 +5090,36 @@ function examStamp(cv, ex, d, pageKey, grade) {
     const ok = e.t !== 'q' && !e.miss && !(e.t === 'f' || e.t === 'ff');
     if (ok && done.some(r => Math.abs(r.y - y) < size * 0.6 && Math.abs(r.x - e.x * cv.width) < size * 2.6)) return;
     // Text bleibt in seiner Spalte (Vorlage: links endet an der Mitte) und läuft nicht über Tabellenlinien: erst kleiner, dann nur das Ergebnis.
-    const colEnd = (e.x < 0.5 ? 0.49 : 0.97) * cv.width; let ex0 = e.x * cv.width;
+    const colStart = (e.x < 0.5 ? 0.04 : 0.51) * cv.width, colEnd = (e.x < 0.5 ? 0.49 : 0.97) * cv.width; let ex0 = e.x * cv.width;
     if (label && (e.t === 'f' || e.t === 'ff' || (e.miss && e.c))) {
       const full = () => (e.t === 'f' || e.t === 'ff') ? e.t + (cc ? '  ' + cc : '') : cc;
       const wOf = (t, sz) => handWidth(t, sz, 70 + i);
       // Reicht der Platz bis zum Spaltenrand nicht: nur das Ergebnis, sonst nur das f (die Lösung steht im Vorschlag neben dem Blatt).
       // Lange Texte lagen sonst auf der Schrift der Schüler oder über Tabellenlinien (Wunsch der Lehrkraft, 21.12.2026).
       if (!e.miss) {
-        const avail = colEnd - ex0;
-        if (wOf(full(), s) > avail && cc && cc.includes('=')) cc = cc.slice(cc.lastIndexOf('=') + 1).trim();
-        if (wOf(full(), s) > avail) {
-          cc = '';
+        // Erst nach links rücken, dann etwas kleiner schreiben, dann nur das Ergebnis (Wunsch der Lehrkraft, 22.12.2026).
+        const fitIn = () => {
+          s = size * 0.95 * (e.z || 1);
+          if (!e.fix && ex0 + wOf(full(), s) > colEnd) ex0 = Math.max(colStart, colEnd - wOf(full(), s));
+          const avail = colEnd - ex0, w = wOf(full(), s);
+          if (w > avail) s *= Math.max(0.72, avail / w);
+          return wOf(full(), s) <= avail + 1;
+        };
+        if (!fitIn() && cc && cc.includes('=')) { ex0 = e.x * cv.width; cc = cc.slice(cc.lastIndexOf('=') + 1).trim(); }
+        if (!fitIn()) {
+          cc = ''; ex0 = e.x * cv.width; s = size * 0.95 * (e.z || 1);
           // Ein einzelnes f neben einem Haken derselben Antwort widerspricht sich und sagt nichts: weglassen.
           if (done.some(r => r.ok && Math.abs(r.y - y) < size * 1.7)) return;
         }
       }
       label = full();
     }
-    const x = fitX(ex0, label ? handWidth(label, s, 70 + i) : s * 0.6, cv.width);
-    boxes.push({ x, y: y - s * 0.8, w: label ? handWidth(label, s, 70 + i) : s * 0.6, h: s });
-    done.push({ x: e.x * cv.width, y, ok });
+    const wide = label ? handWidth(label, s, 70 + i) : s * 0.6, y0 = y;
+    let x = fitX(ex0, wide, cv.width);
+    if (!e.fix && !e.own) ({ x, y } = freeSpot(x, y, wide, s, colStart, Math.max(colEnd, x + wide)));
+    EXAM_SHIFT.set(e, [x / cv.width - e.x, (y - y0) / cv.height, s / (size * 0.95 * (e.z || 1))]);
+    boxes.push({ x, y: y - s * 0.8, w: wide, h: s });
+    done.push({ x: e.x * cv.width, y: y0, ok });
     if (e.t !== 'q' && !e.miss) mrows.push({ y, ok: !(e.t === 'f' || e.t === 'ff') });
     // f = falsch, ff = Folgefehler; c = richtige Antwort, die daneben geschrieben wird (am Ausgangspunkt eines Folgefehlers)
     if (e.t === 'q') { handText(ctx, '?', x, y, s, 70 + i); return; }   // ? = unklar
@@ -5064,17 +5129,28 @@ function examStamp(cv, ex, d, pageKey, grade) {
     ctx.save(); ctx.strokeStyle = HAND_INK; ctx.lineWidth = s * 0.07; ctx.lineCap = ctx.lineJoin = 'round';   // Ersatz-Haken
     ctx.beginPath(); ctx.moveTo(x, y - s * 0.28); ctx.lineTo(x + s * 0.18, y); ctx.lineTo(x + s * 0.55, y - s * 0.62); ctx.stroke(); ctx.restore();
   });
-  ex.tasks.forEach((t, i) => {
-    const pos = (d.pos || {})[t.id];
-    if (!SHOW_TASK_PTS || hide.pts || !pos || pos.pg !== pageKey || d.p[t.id] == null) return;   // Teilpunkte stehen nicht auf dem Blatt, nur die Gesamtpunkte (Wunsch der Lehrkraft, 21.12.2026)
-    const txt = fmtP(d.p[t.id]) + '/' + fmtP(t.max), s = size * (pos.z || 1), py = pos.y * cv.height + s * 0.3;
-    // Steht in derselben Zeile schon ein Haken oder f, das dasselbe sagt (voll oder null Punkte), steht die Zahl nur oben in der Summe.
-    const same = mrows.filter(r => Math.abs(r.y - py) < size * 0.9);
-    if (same.length && same.every(r => r.ok) && d.p[t.id] >= t.max) return;
-    if (same.length && same.every(r => !r.ok) && d.p[t.id] === 0) return;
-    const w = handWidth(txt, s, i + 1), px = claim(fitX(pos.x * cv.width, w, cv.width), py, w, s);
-    handText(ctx, txt, fitX(px, w, cv.width), py, s, i + 1);
-  });
+  // Punkte je Aufgabe in das freie Feld „___ / 6 P“ über der Aufgabe; Teilaufgaben mit demselben Feld werden zusammengezählt.
+  if (!hide.pts && map) {
+    const blanks = pointBlanks(map), LV = examLevels(ex), sums = new Map();
+    ex.tasks.forEach(t => {
+      const pos = (d.pos || {})[t.id];
+      if (!pos || pos.pg !== pageKey) return;
+      const above = blanks.filter(f => f.y < pos.y * cv.height + size * 0.3);
+      if (!above.length) return;
+      const low = Math.max(...above.map(f => f.y)), row = above.filter(f => low - f.y < cv.height * 0.012).sort((p, q) => p.x - q.x);
+      const lv = LV ? ((d.lv || {})[t.id] == null ? LV.length - 1 : d.lv[t.id]) : 0, f = row[Math.min(lv, row.length - 1)];
+      const o = sums.get(f) || { p: 0, open: false };
+      if (d.p[t.id] == null) o.open = true; else o.p += d.p[t.id];
+      sums.set(f, o);
+    });
+    let n = 0;
+    sums.forEach((o, f) => {
+      if (o.open) return;
+      const txt = fmtP(o.p); let s = size * 0.85, w = handWidth(txt, s, ++n);
+      if (w > f.w) { s *= f.w / w; w = f.w; }
+      handText(ctx, txt, f.x + (f.w - w) / 2, f.y - s * 0.06, s, n);
+    });
+  }
   // Mit dem Stift frei geschrieben (Vollbild): Striche als Anteil der Seite.
   if (!hide.ink) (d.ink || []).forEach(k => {
     if (k.pg !== pageKey || !k.s || k.s.length < 2) return;
@@ -5101,7 +5177,9 @@ function examStamp(cv, ex, d, pageKey, grade) {
     if (e.c) {
       const s = Math.max(18, size * 0.7, hh * 0.85) * (e.z || 1), w = handWidth(e.c, s, 50 + i), py = y - hh * 0.98;
       // nicht auf schon gesetzte Anmerkungen schreiben: weiter nach rechts rücken (Wunsch der Lehrkraft, 21.12.2026)
-      handText(ctx, e.c, fitX(claim(fitX(x0, w, cv.width), py, w, s), w, cv.width), py, s, 50 + i);
+      const q = freeSpot(fitX(x0, w, cv.width), py, w, s, cv.width * 0.02, cv.width * 0.98);
+      boxes.push({ x: q.x, y: q.y - s * 0.8, w, h: s });
+      handText(ctx, e.c, q.x, q.y, s, 50 + i);
     }
   });
   const sp = (d.pos || {}).sum, sum = examSum(ex, d);
@@ -6160,18 +6238,13 @@ function examDialog(cls, tab, st, col) {
           del: () => { d.m = d.m.filter(x => x !== e); } });
         return;
       }
-      const z = e.z || 1, s = size * 0.95 * z, label = markLabel(e);
-      const wpx = Math.max(s * 0.7, label ? handWidth(label, s, 70 + i) : s * 0.6), x = fx(e.x, wpx);
-      out.push({ ref: e, x: x - hw * 0.15 * z, y: e.y - sf * 0.95 * z, w: wpx / W + hw * 0.3 * z, h: sf * 1.2 * z, scale: zoomer(e),
-      move: (() => { let f = 0; return (dx, dy) => { if (!f++) e.x = x; e.x += dx; e.y += dy; }; })(),
+      const sh = EXAM_SHIFT.get(e) || [0, 0, 1], z = (e.z || 1) * sh[2], s = size * 0.95 * z, label = markLabel(e);
+      const wpx = Math.max(s * 0.7, label ? handWidth(label, s, 70 + i) : s * 0.6), x = fx(e.x + sh[0], wpx), y = e.y + sh[1];
+      const pin = () => { if (!e.fix) { e.x = x; e.y = y; e.fix = 1; } };
+      out.push({ ref: e, x: x - hw * 0.15 * z, y: y - sf * 0.95 * z, w: wpx / W + hw * 0.3 * z, h: sf * 1.2 * z, scale: f => { pin(); zoomer(e)(f); },
+      move: (dx, dy) => { pin(); e.x += dx; e.y += dy; },
       edit: () => { e.t = e.t === 'r' ? 'f' : e.t === 'f' ? 'ff' : e.t === 'ff' ? 'q' : 'r'; delete e.miss; if (e.t === 'r' || e.t === 'q') delete e.c; },   // ✓ → f → ff → ? → ✓
       del: () => { d.m = d.m.filter(x => x !== e); } }); } });
-    if (!hd.pts) ex.tasks.forEach((t, i) => { const ps = d.pos[t.id]; if (ps && ps.pg === pk && d.p[t.id] != null) {
-      const z = ps.z || 1, wpx = handWidth(fmtP(d.p[t.id]) + '/' + fmtP(t.max), size * z, i + 1), x = fx(ps.x, wpx);
-      out.push({ ref: 'pos:' + t.id, x, y: ps.y - sf * 0.45 * z, w: wpx / W + hw * 0.1, h: sf * 1.2 * z, scale: zoomer(ps),
-      move: (() => { let f = 0; return (dx, dy) => { if (!f++) ps.x = x; ps.x += dx; ps.y += dy; }; })(),
-      edit: async () => { const v = await askText('Punkte – ' + t.name, 'Punkte (höchstens ' + fmtP(maxOf(t)) + ')', fmtP(d.p[t.id]), 'Übernehmen'); const n = v == null ? null : numP(v); if (n != null && n >= 0 && n <= maxOf(t)) d.p[t.id] = n; },
-      del: () => { delete d.pos[t.id]; } }); } });
     const sp = d.pos.sum;
     if (sp && sp.pg === pk && (!hd.sum || !hd.note) && examSum(ex, d) != null) {
       const z = sp.z || 1, wpx = Math.max(hw * 4 * W * z, handWidth(fmtP(examSum(ex, d)) + '/' + fmtP(examMax(ex)) + ' P.', size * 1.1 * z, 31)), x = fx(sp.x, wpx);
