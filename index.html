@@ -5036,6 +5036,7 @@ function pointBlanks(map) {
       if (x0 < 0 || (++gap <= 2 && x < W)) continue;
       const end = x - gap + 1, L = end - x0, a = x0; x0 = -1; gap = 0;
       if (L < W * 0.028 || L > W * 0.065) continue;
+      const mid = (a + L / 2) / W; if (!((mid > 0.3 && mid < 0.48) || (mid > 0.7 && mid < 0.93))) continue;   // Punktefelder stehen rechts in der Kopfzeile
       if (share(a, y - H * 0.012, end, y - 4) > 0.04 || share(a, y + 6, end, y + H * 0.007) > 0.06) continue;
       if (share(a - W * 0.09, y - H * 0.011, a - 6, y - 3) > 0.02) continue;   // Antwortlücken haben direkt davor Text, das Punktefeld nicht
       const r = share(end + 4, y - H * 0.011, end + W * 0.045, y);
@@ -5082,7 +5083,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
       ctx.save(); ctx.strokeStyle = HAND_INK; ctx.lineWidth = Math.max(2.5, size * 0.06); ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo((x0 + x1) / 2 - b, (y0 + y1) / 2 - b, x1, y1); ctx.stroke(); ctx.restore(); return;
     }
-    let s = size * 0.95 * (e.z || 1), y = e.y * cv.height;
+    const zz = e.fix ? e.z || 1 : Math.max(0.75, e.z || 1);   // nie winzig, außer selbst so eingestellt
+    let s = size * 0.95 * zz, y = e.y * cv.height;
     // Die kurzen Striche an der Fehlerstelle (sx, sy) zeichnen wir nicht mehr: ohne Bezug wirkten sie wie
     // zufällige Schrägstriche und ließen sich nicht löschen (Wunsch der Lehrkraft, 08.12.2026). Das f steht jetzt direkt neben der Antwort.
     let label = markLabel(e), cc = e.c;
@@ -5099,7 +5101,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
       if (!e.miss) {
         // Erst nach links rücken, dann etwas kleiner schreiben, dann nur das Ergebnis (Wunsch der Lehrkraft, 22.12.2026).
         const fitIn = () => {
-          s = size * 0.95 * (e.z || 1);
+          s = size * 0.95 * zz;
           if (!e.fix && ex0 + wOf(full(), s) > colEnd) ex0 = Math.max(colStart, colEnd - wOf(full(), s));
           const avail = colEnd - ex0, w = wOf(full(), s);
           if (w > avail) s *= Math.max(0.72, avail / w);
@@ -5107,7 +5109,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
         };
         if (cc && cc.includes('=') && ex0 + wOf(full(), s) > colEnd) cc = cc.slice(cc.lastIndexOf('=') + 1).trim();   // lange Rechnungen: nur das Ergebnis
         if (!fitIn()) {
-          cc = ''; ex0 = e.x * cv.width; s = size * 0.95 * (e.z || 1);
+          cc = ''; ex0 = e.x * cv.width; s = size * 0.95 * zz;
           // Ein einzelnes f neben einem Haken derselben Antwort widerspricht sich und sagt nichts: weglassen.
           if (done.some(r => r.ok && Math.abs(r.y - y) < size * 1.7)) return;
         }
