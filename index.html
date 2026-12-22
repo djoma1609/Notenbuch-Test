@@ -5039,6 +5039,38 @@ function tableCell(map, ax, y, s) {
   const left = lines.filter(l => l[1] <= a).pop(), right = lines.find(l => l[0] > a);
   return left && right && right[0] - left[1] > s * 2 ? [left[1] + pad, right[0] - pad] : null;
 }
+/* Antwortlücken („7 · 8 = ____“): kurze waagrechte Linien, hinter die Haken und f gehören. */
+function answerBlanks(map) {
+  if (map.answers) return map.answers;
+  const { W, H, m } = map, out = [];
+  for (let y = 2; y < H - 2; y++) {
+    let x0 = -1, gap = 0;
+    for (let x = 0; x <= W; x++) {
+      const i = y * W + x, on = x < W && (m[i] || m[i - W] || m[i + W]);
+      if (on) { if (x0 < 0) x0 = x; gap = 0; continue; }
+      if (x0 < 0 || (++gap <= 3 && x < W)) continue;
+      const end = x - gap + 1, L = end - x0, a = x0; x0 = -1; gap = 0;
+      if (L < W * 0.05 || L > W * 0.19 || map.share(a, y - 9, end, y - 5) > 0.2) continue;
+      const o = out.find(b => Math.abs(b.y - y) < 8 && a < b.x1 && end > b.x0);
+      if (!o) out.push({ x0: a, x1: end, y });
+    }
+  }
+  return (map.answers = out);
+}
+/* Stelle direkt hinter der Lücke (samt Einheit dahinter) zu einem Zeichen, das die KI nur ungefähr gesetzt hat. */
+function behindBlank(map, px, py, s, hi) {
+  let best = null, bc = 1e9;
+  for (const b of answerBlanks(map)) {
+    const dy = Math.abs(b.y - py);
+    if (dy > map.H * 0.014 || px < b.x0 || px > b.x1 + map.W * 0.13) continue;
+    const c = dy * 4 + Math.abs(px - b.x1); if (c < bc) { bc = c; best = b; }
+  }
+  if (!best) return null;
+  let x = best.x1 + 2, free = x;
+  const end = Math.min(hi, best.x1 + map.W * 0.1);
+  while (x < end && x - free < s * 0.3) { if (map.dark(x, best.y - s * 0.6, x + 2, best.y - 4) > 0) free = x + 2; x += 2; }   // über die Einheit („mm“) hinweg
+  return { x: Math.min(free + s * 0.15, hi - s * 0.6), y: best.y };
+}
 /* Kurze, frei stehende Striche mit etwas Gedrucktem rechts daneben = Felder, in die die Punkte gehören. */
 function pointBlanks(map) {
   if (map.blanks) return map.blanks;
@@ -5107,9 +5139,26 @@ function examStamp(cv, ex, d, pageKey, grade) {
     const ok = e.t !== 'q' && !e.miss && !(e.t === 'f' || e.t === 'ff');
     if (ok && done.some(r => Math.abs(r.y - y) < size * 0.6 && Math.abs(r.x - e.x * cv.width) < size * 2.6)) return;
     // Text bleibt in seiner Spalte (Vorlage: links endet an der Mitte) und läuft nicht über Tabellenlinien: erst kleiner, dann nur das Ergebnis.
-    const cell = e.fix || e.own ? null : tableCell(map, e.x * cv.width, y - s * 0.3, s);   // Zelle der Tabelle, in der die Stelle liegt
-    const colStart = cell ? cell[0] : (e.x < 0.5 ? 0.04 : 0.51) * cv.width, colEnd = cell ? cell[1] : (e.x < 0.5 ? 0.49 : 0.97) * cv.width;
-    const ax = cell ? Math.max(colStart, Math.min(e.x * cv.width, colEnd - s * 0.6)) : e.x * cv.width; let ex0 = ax;
+    const W = cv.width, H = cv.height, auto = !e.fix && !e.own;
+    let px = e.x * W, cell = auto ? tableCell(map, px, y - s * 0.3, s) : null;
+    // Steht das Zeichen in der Spalte, die der Schüler nicht gewählt hat, gehört es in dieselbe Zeile der anderen Spalte.
+    const LV = examLevels(ex), task = e.a && ex.tasks.find(t => t.id === e.a);
+    if (cell && LV && task && cell[1] - cell[0] < W * 0.6) {
+      const lv = (d.lv || {})[e.a] == null ? LV.length - 1 : d.lv[e.a], left = (cell[0] + cell[1]) / 2 < W / 2;
+      if (left !== (lv === 0)) {
+        const other = tableCell(map, px + (lv === 0 ? -1 : 1) * (cell[1] - cell[0]), y - s * 0.3, s);
+        if (other) {
+          px = other[0] + (px - cell[0]); cell = other;
+          const row = (d.pos || {})[e.a];
+          if (row && row.pg === pageKey && (d.m || []).filter(o => o.a === e.a && o.pg === pageKey).length === 1) y = row.y * H;
+        }
+      }
+    }
+    const colStart = cell ? cell[0] : (e.x < 0.5 ? 0.04 : 0.51) * W, colEnd = cell ? cell[1] : (e.x < 0.5 ? 0.49 : 0.97) * W;
+    const snap = auto && map && !e.miss ? behindBlank(map, px, y, s, colEnd) : null;
+    if (snap) { px = snap.x; y = snap.y; }
+    const ax = cell ? Math.max(colStart, Math.min(px, colEnd - s * 0.6)) : px; let ex0 = ax;
+
     if (label && (e.t === 'f' || e.t === 'ff' || (e.miss && e.c))) {
       const full = () => (e.t === 'f' || e.t === 'ff') ? e.t + (cc ? '  ' + cc : '') : cc;
       const wOf = (t, sz) => handWidth(t, sz, 70 + i);
@@ -5133,7 +5182,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
       }
       label = full();
     }
-    const wide = label ? handWidth(label, s, 70 + i) : s * 0.6, y0 = y;
+    const wide = label ? handWidth(label, s, 70 + i) : s * 0.6, y0 = e.y * cv.height;
     let x = fitX(ex0, wide, cv.width);
     if (cell) x = Math.max(colStart, Math.min(x, colEnd - wide));
     if (!e.fix && !e.own) ({ x, y } = freeSpot(x, y, wide, s, colStart, cell ? colEnd : Math.max(colEnd, x + wide)));
