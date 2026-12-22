@@ -5024,6 +5024,21 @@ function darkMap(cv, key) {
   const share = (x0, y0, x1, y1) => dark(x0, y0, x1, y1) / Math.max(1, (cx(x1) - cx(x0)) * (cy(y1) - cy(y0)));
   return (cv._dark = { key, W, H, m, dark, share, blanks: null });
 }
+/* Senkrechte Tabellenlinien links und rechts einer Stelle: dazwischen muss die Anmerkung bleiben (Wunsch der Lehrkraft, 22.12.2026). */
+function tableCell(map, ax, y, s) {
+  if (!map) return null;
+  const { W, H, m } = map, y0 = Math.max(0, Math.round(y - s)), y1 = Math.min(H, Math.round(y + s * 0.7)), lines = [];
+  for (let x = Math.round(W * 0.03); x < W * 0.97; x++) {
+    let n = 0;
+    for (let r = y0; r < y1; r++) { const i = r * W + x; if (m[i] || m[i - 1] || m[i + 1]) n++; }
+    if (n > (y1 - y0) * 0.92) { if (lines.length && x - lines[lines.length - 1][1] < 6) lines[lines.length - 1][1] = x; else lines.push([x, x]); }
+  }
+  if (lines.length < 2) return null;
+  const pad = s * 0.12, L = lines[0][1] + pad, R = lines[lines.length - 1][0] - pad;
+  const a = Math.max(L, Math.min(ax, R - s));
+  const left = lines.filter(l => l[1] <= a).pop(), right = lines.find(l => l[0] > a);
+  return left && right && right[0] - left[1] > s * 2 ? [left[1] + pad, right[0] - pad] : null;
+}
 /* Kurze, frei stehende Striche mit etwas Gedrucktem rechts daneben = Felder, in die die Punkte gehören. */
 function pointBlanks(map) {
   if (map.blanks) return map.blanks;
@@ -5092,7 +5107,9 @@ function examStamp(cv, ex, d, pageKey, grade) {
     const ok = e.t !== 'q' && !e.miss && !(e.t === 'f' || e.t === 'ff');
     if (ok && done.some(r => Math.abs(r.y - y) < size * 0.6 && Math.abs(r.x - e.x * cv.width) < size * 2.6)) return;
     // Text bleibt in seiner Spalte (Vorlage: links endet an der Mitte) und läuft nicht über Tabellenlinien: erst kleiner, dann nur das Ergebnis.
-    const colStart = (e.x < 0.5 ? 0.04 : 0.51) * cv.width, colEnd = (e.x < 0.5 ? 0.49 : 0.97) * cv.width; let ex0 = e.x * cv.width;
+    const cell = e.fix || e.own ? null : tableCell(map, e.x * cv.width, y - s * 0.3, s);   // Zelle der Tabelle, in der die Stelle liegt
+    const colStart = cell ? cell[0] : (e.x < 0.5 ? 0.04 : 0.51) * cv.width, colEnd = cell ? cell[1] : (e.x < 0.5 ? 0.49 : 0.97) * cv.width;
+    const ax = cell ? Math.max(colStart, Math.min(e.x * cv.width, colEnd - s * 0.6)) : e.x * cv.width; let ex0 = ax;
     if (label && (e.t === 'f' || e.t === 'ff' || (e.miss && e.c))) {
       const full = () => (e.t === 'f' || e.t === 'ff') ? e.t + (cc ? '  ' + cc : '') : cc;
       const wOf = (t, sz) => handWidth(t, sz, 70 + i);
@@ -5104,12 +5121,12 @@ function examStamp(cv, ex, d, pageKey, grade) {
           s = size * 0.95 * zz;
           if (!e.fix && ex0 + wOf(full(), s) > colEnd) ex0 = Math.max(colStart, colEnd - wOf(full(), s));
           const avail = colEnd - ex0, w = wOf(full(), s);
-          if (w > avail) s *= Math.max(0.72, avail / w);
+          if (w > avail) s *= Math.max(cell ? 0.6 : 0.72, avail / w);
           return wOf(full(), s) <= avail + 1;
         };
         if (cc && cc.includes('=') && ex0 + wOf(full(), s) > colEnd) cc = cc.slice(cc.lastIndexOf('=') + 1).trim();   // lange Rechnungen: nur das Ergebnis
         if (!fitIn()) {
-          cc = ''; ex0 = e.x * cv.width; s = size * 0.95 * zz;
+          cc = ''; ex0 = ax; s = size * 0.95 * zz;
           // Ein einzelnes f neben einem Haken derselben Antwort widerspricht sich und sagt nichts: weglassen.
           if (done.some(r => r.ok && Math.abs(r.y - y) < size * 1.7)) return;
         }
@@ -5118,7 +5135,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
     }
     const wide = label ? handWidth(label, s, 70 + i) : s * 0.6, y0 = y;
     let x = fitX(ex0, wide, cv.width);
-    if (!e.fix && !e.own) ({ x, y } = freeSpot(x, y, wide, s, colStart, Math.max(colEnd, x + wide)));
+    if (cell) x = Math.max(colStart, Math.min(x, colEnd - wide));
+    if (!e.fix && !e.own) ({ x, y } = freeSpot(x, y, wide, s, colStart, cell ? colEnd : Math.max(colEnd, x + wide)));
     EXAM_SHIFT.set(e, [x / cv.width - e.x, (y - y0) / cv.height, s / (size * 0.95 * (e.z || 1))]);
     boxes.push({ x, y: y - s * 0.8, w: wide, h: s });
     done.push({ x: e.x * cv.width, y: y0, ok });
@@ -5181,7 +5199,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
     if (e.c) {
       const s = Math.max(18, size * 0.7, hh * 0.85) * (e.z || 1), w = handWidth(e.c, s, 50 + i), py = y - hh * 0.98;
       // nicht auf schon gesetzte Anmerkungen schreiben: weiter nach rechts rücken (Wunsch der Lehrkraft, 21.12.2026)
-      const q = freeSpot(fitX(x0, w, cv.width), py, w, s, cv.width * 0.02, cv.width * 0.98);
+      const c = tableCell(map, x0, py - s * 0.3, s), lo = c ? c[0] : cv.width * 0.02, hi = c ? c[1] : cv.width * 0.98;
+      const q = freeSpot(Math.max(lo, Math.min(fitX(x0, w, cv.width), hi - w)), py, w, s, lo, hi);
       boxes.push({ x: q.x, y: q.y - s * 0.8, w, h: s });
       handText(ctx, e.c, q.x, q.y, s, 50 + i);
     }
