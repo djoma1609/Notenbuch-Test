@@ -5417,6 +5417,17 @@ function examStamp(cv, ex, d, pageKey, grade) {
         wide = handWidth(label, s, 70 + i); ex0 = Math.max(colStart, Math.min(ex0, colEnd - wide)); spot = place();
       }
     }
+    // Ist die Spalte des Schülers vollgeschrieben, steht die Berichtigung lesbar in der leeren Nachbarspalte auf gleicher Höhe – nie auf der Schrift.
+    if (label && auto && !snap && !at.under && cell && map && spot.c > 0.09 && cell[1] - cell[0] < W * 0.6) {
+      const cw = cell[1] - cell[0], nx = (cell[0] + cell[1]) / 2 < W / 2 ? cell[1] + cw / 2 : cell[0] - cw / 2;
+      const oc = tableCell(map, nx, sy - s * 0.3, s) || tableCell(map, nx, sy - s * 1.5, s);
+      if (oc && oc[1] - oc[0] < W * 0.6) {
+        const lb = cc2 ? kind + '  ' + cc + cc2 : label; let s2 = size * 0.95 * zz, w2 = handWidth(lb, s2, 70 + i);
+        if (w2 > oc[1] - oc[0] - 8) { s2 *= Math.max(0.66, (oc[1] - oc[0] - 8) / w2); w2 = handWidth(lb, s2, 70 + i); }
+        const sp = freeSpot(Math.max(oc[0] + 4, Math.min(oc[0] + s2 * 0.4, oc[1] - w2 - 4)), sy, w2, s2, oc[0], oc[1], false);
+        if (sp.c < 0.05 && sp.x + w2 <= oc[1] + 1) { if (cc2) { cc = cc + cc2; cc2 = ''; } label = lb; s = s2; wide = w2; spot = sp; }
+      }
+    }
     const x = spot.x; y = spot.y;
     EXAM_SHIFT.set(e, [x / cv.width - e.x, (y - y0) / cv.height, s / (size * 0.95 * (e.z || 1))]);
     boxes.push({ x, y: y - s * 0.8, w: wide, h: s });
