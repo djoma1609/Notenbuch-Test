@@ -5765,9 +5765,10 @@ const EXAM_SCHEMA = {
    für die KI schwarz gefüllt werden; der Scan selbst bleibt lesbar. „col.hide“ gilt für alle Arbeiten einer
    Leistung, die Zelle „<Leistung>:hide“ ersetzt es bei einem einzelnen Schüler. { pg: Seite ab 0, x, y, w, h } */
 function maskOf(tab, sid, col) { const c = getCell(tab, sid, col.id + ':hide'); return (c && c.v) || col.hide || []; }
-const maskBig = r => r.w >= 0.08 && r.h >= 0.012;   // kleinere Rahmen können keinen Namen verdecken
+const maskBig = r => !DS_STRENG || r.w >= 0.08 && r.h >= 0.012;   // kleinere Rahmen können keinen Namen verdecken
 /* Letzte Sperre vor jedem Senden, egal auf welchem Weg: Arbeit ohne Rahmen über dem Namen geht nicht hinaus. */
 function maskMust(tab, st, col, pages) {
+  if (!DS_STRENG) return;
   if (!maskOf(tab, st.id, col).some(r => r.pg >= 0 && r.pg < pages.length && maskBig(r))) throw new Error('Bei „' + st.name + '“ ist der Name nicht abgedeckt. Ohne Rahmen wird nichts gesendet.');
 }
 function maskPaint(cv, rects) {
@@ -5909,6 +5910,7 @@ async function maskDialog(cls, tab, col, studs) {
   const p = dlg('Namen abdecken', body, [{ label: 'Abbrechen', value: null }, { label: 'Weiter zu Korrifix', primary: true, fn: async () => {
     const open = items.filter(x => !rectsOf(x).some(r => r.pg < x.pages.length && maskBig(r)));
     if (!open.length) return 'ok';
+    if (!DS_STRENG) return confirm((open.length === items.length ? 'Es ist noch kein Name abgedeckt.' : 'Bei ' + open.length + ' Arbeiten ist nichts abgedeckt.') + ' Trotzdem an Korrifix senden?') ? 'ok' : KEEP;
     // Ohne abgedeckten Namen wird nichts gesendet (Wunsch der Lehrkraft, 23.12.2026)
     alert((open.length === items.length ? 'Es ist noch kein Name abgedeckt.' : open.length === 1 ? 'Bei „' + open[0].s.name + '“ ist noch nichts abgedeckt.' : 'Bei ' + open.length + ' Arbeiten ist noch nichts abgedeckt.') +
       ' Bitte zuerst einen ausreichend großen Rahmen über den Namen ziehen. Ohne Rahmen geht nichts an Korrifix.');
@@ -6711,7 +6713,7 @@ function examDialog(cls, tab, st, col) {
   };
   // „Geprüft“: Die Lehrkraft hat diese Arbeit angesehen. Erst dann nimmt „Geprüfte übernehmen“ sie mit.
   const okBtn = () => {
-    if (!k) return null;
+    if (!k || !DS_STRENG) return null;
     const on = examChecked(tab, st.id, col);
     return h('button', { type: 'button', class: on ? 'on' : 'primary', 'aria-pressed': String(on), title: on ? 'Bestätigung zurücknehmen' : 'Angesehen und in Ordnung – weiter zur nächsten ungeprüften Arbeit',
       onclick: e => {
@@ -7507,21 +7509,25 @@ function examPending(cls, tab, col) {
    die im Korrekturfenster mit „Geprüft“ bestätigt sind. Die Zelle „<Leistung>:ok“ merkt sich, welcher Vorschlag das war;
    ein neuer oder nachträglich geänderter Vorschlag muss wieder angesehen werden, ebenso eine Arbeit mit neuen oder gelöschten Seiten. Hart, mittel, weich ändert daran nichts,
    weil im Fenster alle drei Werte stehen. */
+/* Schalter für die Datenschutz-Regeln vom 23.12.2026: jede Arbeit einzeln bestätigen, ohne Rahmen nichts senden, Verschlüsselung anbieten.
+   In der Testzeit aus, weil zu aufwendig (Wunsch der Lehrkraft, 24.12.2026). Vor dem produktiven Start mit ihr klären und auf true stellen.
+   Wer schon verschlüsselt hat, bleibt verschlüsselt; der Schalter blendet nur das Einschalten aus. */
+const DS_STRENG = false;
 const examSeal = (tab, sid, col, k) => abHash(JSON.stringify([k.at || '', k.l || k.p || {}, k.m && k.m.length || 0, k.g || '', (k.r || []).map(e => [e.f, e.c]), scanPages(tab, sid, col.id).map(p => p.name)]));
 function examChecked(tab, sid, col) {
   const k = (getCell(tab, sid, col.id + ':k') || {}).v, c = getCell(tab, sid, col.id + ':ok');
   return !!k && !!c && c.v === examSeal(tab, sid, col, k);
 }
-const examReady = (cls, tab, col) => examPending(cls, tab, col).filter(st => examChecked(tab, st.id, col));
+const examReady = (cls, tab, col) => examPending(cls, tab, col).filter(st => !DS_STRENG || examChecked(tab, st.id, col));
 /* Zeilen „Punkte und Noten übernehmen“ in den Fenstern „Korrektur“. */
 function acceptRows(cls, tab, redraw) {
   const l = tab && relook(cls.id, tab.id), C = l ? l.cls : cls, T = l ? l.tab : tab;
   const list = T ? T.columns.filter(c => c.exam && examPending(C, T, c).length) : [];
   if (!list.length) return [h('p', { class: 'hint' }, 'Keine offenen Vorschläge.')];
   return list.map(col => {
-    const open = examPending(C, T, col), ready = open.filter(st => examChecked(T, st.id, col)).length, rest = open.filter(st => !examChecked(T, st.id, col));
+    const open = examPending(C, T, col), ready = examReady(C, T, col).length, rest = open.filter(st => DS_STRENG && !examChecked(T, st.id, col));
     return h('div', { class: 'inboxrow', style: 'padding:8px 0' }, h('div', {}, h('b', {}, col.name), h('br'),
-      h('span', { class: 'hint' }, ready + ' von ' + open.length + ' offenen Vorschlägen geprüft.' + (rest.length ? ' Übernehmen geht erst, wenn du die Arbeit angesehen und mit „Geprüft“ bestätigt hast.' : ''))),
+      h('span', { class: 'hint' }, !DS_STRENG ? open.length + (open.length === 1 ? ' offener Vorschlag' : ' offene Vorschläge') : ready + ' von ' + open.length + ' offenen Vorschlägen geprüft.' + (rest.length ? ' Übernehmen geht erst, wenn du die Arbeit angesehen und mit „Geprüft“ bestätigt hast.' : ''))),
       h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px' },
       rest.length ? h('button', { type: 'button', class: ready ? '' : 'primary', onclick: async () => { await examFlow(C, T, rest[0], col); redraw(); } }, 'Arbeiten prüfen (' + rest.length + ')') : null,
       ready ? h('button', { type: 'button', class: 'primary', onclick: () => { examAcceptAll(C, T, col); redraw(); } }, rest.length ? 'Geprüfte übernehmen (' + ready + ')' : 'Alle übernehmen') : null));
@@ -9650,7 +9656,7 @@ async function syncDialog() {
   } else {
     // Einschalten zuerst nur auf der Testseite (Ja der Lehrkraft vom 23.12.2026)
     if (auth.key) actions.push({ label: 'Passwort ändern', value: 'set' });
-    else if (IS_TEST) actions.push({ label: 'Daten verschlüsseln', value: 'set' });
+    else if (IS_TEST && DS_STRENG) actions.push({ label: 'Daten verschlüsseln', value: 'set' });
     actions.push({ label: 'Jetzt abgleichen', fn: async () => { await sync(true); describe(); return KEEP; } });
   }
   if (auth) actions.unshift({ label: 'Abmelden', cls: 'danger left', value: 'logout' });
