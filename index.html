@@ -6880,6 +6880,9 @@ function examSync(content, pageBox, taskBox, o) {
   }, { passive: true });
   follow(left, right, 'l', 'r'); follow(right, left, 'r', 'l');
   [left, right].forEach(el => ['pointerdown', 'wheel', 'touchstart'].forEach(t => el.addEventListener(t, () => { lead = el; }, { passive: true })));
+  const pad = (o, u) => { left.style.paddingTop = o > 0 ? o + 'px' : ''; left.style.paddingBottom = u > 0 ? u + 'px' : ''; };
+  // Wird links selbst weitergerollt, verschwindet der Leerraum wieder.
+  ['wheel', 'touchstart'].forEach(t => left.addEventListener(t, () => { const o = parseFloat(left.style.paddingTop) || 0; if (!o && !left.style.paddingBottom) return; const at = left.scrollTop; pad(0, 0); left.scrollTop = Math.max(0, at - o); }, { passive: true }));
   const flash = row => { row.classList.remove('exflash'); void row.offsetWidth; row.classList.add('exflash'); };
   // Aufs Blatt getippt: die Aufgabe dieser Zeile erscheint links auf derselben Höhe.
   pageBox.addEventListener('click', e => {
@@ -6890,8 +6893,11 @@ function examSync(content, pageBox, taskBox, o) {
     let best = null, bc = 1e9;
     points().forEach(p => { if (p.page !== page) return; const c = p.y <= y ? y - p.y : (p.y - y) * 1.3; if (c < bc) { bc = c; best = p; } });
     if (!best) return;
-    lead = null;
-    left.scrollTo({ top: best.l - (e.clientY - left.getBoundingClientRect().top), behavior: 'smooth' });
+    lead = null; pad(0, 0);
+    // Reicht die Liste oben oder unten nicht so weit, kommt dort Leerraum dazu – sonst stünde die Aufgabe nicht auf gleicher Höhe.
+    const at = p => p.row === best.row, want = points().find(at).l - (e.clientY - left.getBoundingClientRect().top);
+    pad(-want, want - (left.scrollHeight - left.clientHeight));
+    left.scrollTo({ top: Math.max(0, want), behavior: 'smooth' });
     flash(best.row);
   });
   // Links eine Aufgabe angetippt: ihre Zeile erscheint rechts auf derselben Höhe.
