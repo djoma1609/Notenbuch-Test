@@ -5182,6 +5182,11 @@ function examStamp(cv, ex, d, pageKey, grade) {
         }
       }
     }
+    // Rechts neben die Tabelle geraten: an den rechten Tabellenrand zurückholen.
+    if (auto && map && !cell) for (const off of [0.07, 0.15]) {
+      const c = tableCell(map, px - W * off, y - s * 0.3, s);
+      if (c && px > c[1]) { cell = c; px = c[1] - s; break; }
+    }
     spots.set(e, { e, px, y, cell, auto, ti: ex.tasks.findIndex(t => t.id === e.a) });
   });
   const lines = map ? assignRows(map, [...spots.values()].filter(m => !m.e.miss && !m.e.own)) : new Map();
