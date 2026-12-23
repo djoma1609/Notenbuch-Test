@@ -5324,7 +5324,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
     let label = markLabel(Object.assign({}, e, { t: kind })), cc = e.c;
     // Ein Haken, der schon fast an derselben Stelle steht (doppelt gesetzt), wird nicht noch einmal gezeichnet (Wunsch der Lehrkraft, 21.12.2026).
     const ok = kind !== 'q' && !e.miss && !(kind === 'f' || kind === 'ff');
-    if (ok && !lines.has(e) && done.some(r => !r.row && Math.abs(r.y - y) < size * 0.6 && Math.abs(r.x - e.x * cv.width) < size * 2.6)) return;
+    // Nur ein zweiter Haken derselben Aufgabe auf demselben Fleck entfällt – ein Haken neben einem f bleibt (Wunsch der Lehrkraft, 23.12.2026).
+    if (ok && !lines.has(e) && done.some(r => !r.row && r.ok && r.a === e.a && Math.abs(r.y - y) < size * 0.6 && Math.abs(r.x - e.x * cv.width) < size * 0.9)) return;
     // Text bleibt in seiner Spalte (Vorlage: links endet an der Mitte) und läuft nicht über Tabellenlinien: erst kleiner, dann nur das Ergebnis.
     const W = cv.width, H = cv.height, auto = !e.fix && !e.own;
     const at = spots.get(e); let px = at.px, cell = auto ? at.cell : null; y = at.y;
@@ -5366,7 +5367,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
     const x = spot.x; y = spot.y;
     EXAM_SHIFT.set(e, [x / cv.width - e.x, (y - y0) / cv.height, s / (size * 0.95 * (e.z || 1))]);
     boxes.push({ x, y: y - s * 0.8, w: wide, h: s });
-    done.push({ x: e.x * cv.width, y: y0, ok, row: lines.get(e) });
+    done.push({ x: e.x * cv.width, y: y0, ok, a: e.a, row: lines.get(e) });
     if (kind !== 'q' && !e.miss) mrows.push({ y, ok: !(kind === 'f' || kind === 'ff') });
     // f = falsch, ff = Folgefehler; c = richtige Antwort, die daneben geschrieben wird (am Ausgangspunkt eines Folgefehlers)
     if (kind === 'q') { handText(ctx, '?', x, y, s, 70 + i); return; }   // ? = unklar
