@@ -5113,7 +5113,7 @@ function assignRows(map, list, s) {
     // Antwortzeilen stehen im gleichmäßigen Zeilenabstand; was nicht ins Raster passt (Überschrift, Kopfzeile), zählt nicht.
     // Jede Reihe (links, rechts) bekommt ihr eigenes Raster: Im schiefen Scan liegen beide leicht versetzt.
     const sideOf = r => ((two ? (r.cell[0] + r.cell[1]) / 2 < W / 2 : r.x0 < (r.cell[0] + r.cell[1]) / 2) ? 0 : 1);
-    const fits = (g, y) => { const q = (y - g.a) / g.dd; return Math.abs(q - Math.round(q)) * g.dd < 6 + Math.abs(y - g.a) * 0.006; };
+    const fits = (g, y) => { const q = (y - g.a) / g.dd; return Math.abs(q - Math.round(q)) * g.dd < 4.5 + Math.abs(y - g.a) * 0.006; };
     const grids = [0, 1].map(sd => {
       const part = rs.filter(r => sideOf(r) === sd), diffs = [];
       let grid = null;
@@ -5127,7 +5127,13 @@ function assignRows(map, list, s) {
       return grid;
     });
     // Hat nur eine Reihe genug Zeilen für ein Raster, gilt ihr Zeilenabstand auch für die andere.
-    [0, 1].forEach(sd => { const o = grids[1 - sd], part = rs.filter(r => sideOf(r) === sd); if (!grids[sd] && o && part.length) grids[sd] = { dd: o.dd, a: part[0].y, n: 0, err: 0, sc: 0 }; });
+    [0, 1].forEach(sd => {
+      const o = grids[1 - sd], part = rs.filter(r => sideOf(r) === sd); if (grids[sd] || !o || !part.length) return;
+      let b = null;   // Ausgangszeile: die, zu der die meisten eigenen Zeilen passen
+      part.forEach(a => { const g = { dd: o.dd, a: a.y }, hit = part.filter(r => fits(g, r.y)), err = hit.reduce((n, r) => { const q = (r.y - g.a) / g.dd; return n + Math.abs(q - Math.round(q)) * g.dd; }, 0);
+        if (!b || hit.length > b.n || (hit.length === b.n && err < b.err)) b = { dd: o.dd, a: a.y, n: hit.length, err, sc: 0 }; });
+      grids[sd] = b;
+    });
     const gridOf = col => two ? (grids[left === false ? 1 : 0] || grids[0] || grids[1]) : grids[col];
     const grid = gridOf(0) || gridOf(1) || null;
     rs = rs.filter(r => { const g = grids[sideOf(r)]; return !g || fits(g, r.y); });
@@ -5156,7 +5162,11 @@ function assignRows(map, list, s) {
     let bestO = 0;
     const align = (mm, rr) => {
       const n = mm.length, k = rr.length;
+      mm.forEach(m => { m.o = 0; });
       if (!n || !k) return;
+      // Genau so viele Zeichen wie beschriebene Zeilen: der Reihe nach, die Höhe der KI spielt dann keine Rolle.
+      const inked = rr.filter(r => r.ink);
+      if (inked.length === n) { mm.forEach((m, i) => out.set(m.e, { row: inked[i] })); return; }
       let best = null;
       for (let o = -0.03; o <= 0.0301; o += 0.003) {
         const cost = Array.from({ length: n + 1 }, () => new Array(k + 1).fill(0)), how = Array.from({ length: n + 1 }, () => new Array(k + 1).fill(1));
@@ -5175,7 +5185,7 @@ function assignRows(map, list, s) {
         const w = best.how[i][j];
         if (w === 0) j--; else if (w === 1) i--; else { out.set(mm[i - 1].e, { row: rr[j - 1] }); i--; j--; }
       }
-      bestO = best.o;
+      bestO = best.o; mm.forEach(m => { m.o = best.o; });
     };
     // Teilaufgaben mit eigener Bewertung (2a bis 2f): Die Nummer legt die Zeile fest – 2c gehört in die dritte Zeile, auch wenn
     // a und b leer sind. Haben Teilaufgaben mehrere Zeilen (3a, 3b), trennt die Zwischenüberschrift („b) Schreibe …“) die Abschnitte.
@@ -5188,13 +5198,14 @@ function assignRows(map, list, s) {
         if (parts.length !== gt) parts.length = 0;
       }
     }
-    if (parts.length) parts.forEach((rr, gi) => { const mm = ms.filter(m => m.gi === gi); if (rr.length === 1) mm.forEach(m => out.set(m.e, { row: rr[0] })); else align(mm, rr); });
+    const each = parts.length && k === gt;   // jede Teilaufgabe hat genau eine Zeile
+    if (parts.length) parts.forEach((rr, gi) => { const mm = ms.filter(m => m.gi === gi); if (each || (rr.length === 1 && mm.length === 1)) mm.forEach(m => out.set(m.e, { row: rr[0] })); else align(mm, rr); });
     else align(ms, seq);
     // Wurde eine Zeile nicht erkannt (überschriebene Lücke), bekommt das Zeichen die Rasterzeile auf seiner Höhe.
     if (grid) ms.forEach(m => {
       if (out.has(m.e)) return;
       const gg = gridOf(two ? 0 : (m.px < W / 2 ? 0 : 1)); if (!gg) return;
-      const yv = gg.a + Math.round((m.y + bestO * H - gg.a) / gg.dd) * gg.dd;
+      const yv = gg.a + Math.round((m.y + (m.o || 0) * H - gg.a) / gg.dd) * gg.dd;
       if (yv < Math.min(...seq.map(r => r.y)) - 4 || yv > box[1]) return;   // nie in die Überschrift
       const col = two ? 0 : (m.px < W / 2 ? 0 : 1), same = seq.filter(r => r.col === col);
       if (!same.length || same.some(r => Math.abs(r.y - yv) < grid.dd * 0.4) || [...out.values()].some(g => g.row.col === col && g.row.cell === same[0].cell && Math.abs(g.row.y - yv) < grid.dd * 0.4)) return;
@@ -5263,7 +5274,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
   // Liegt ein Zeichen auf Schrift, Linie oder einer anderen Anmerkung, rückt es auf die nächste freie Stelle in seiner Nähe.
   const freeSpot = (x, y, w, s, lo, hi, tight) => {
     if (!map) return { x, y, c: 0 };
-    const hit = (px, py) => boxes.some(r => px < r.x + r.w && px + w > r.x && py - s * 0.7 < r.y + r.h && py + s * 0.1 > r.y);
+    // Zeichen in ihrer Zeile sind höher als der Zeilenabstand: Nachbarzeilen stören nicht, sonst stünde die Reihe im Zickzack.
+    const hit = (px, py) => boxes.some(r => px < r.x + r.w && px + w > r.x && (tight ? py - s * 0.5 < r.y + r.h * 0.8 && py - s * 0.05 > r.y + r.h * 0.3 : py - s * 0.7 < r.y + r.h && py + s * 0.1 > r.y));
     const cost = (px, py) => map.dark(px, py - s * 0.66, px + w, py + s * 0.08) / (s * s) + (hit(px, py) ? 10 : 0) + 0.035 * Math.abs(py - y) / s + 0.014 * Math.abs(px - x) / s;
     let best = { x, y }, c = cost(x, y);
     if (c < 0.025) return Object.assign(best, { c });
@@ -5324,8 +5336,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
     let label = markLabel(Object.assign({}, e, { t: kind })), cc = e.c;
     // Ein Haken, der schon fast an derselben Stelle steht (doppelt gesetzt), wird nicht noch einmal gezeichnet (Wunsch der Lehrkraft, 21.12.2026).
     const ok = kind !== 'q' && !e.miss && !(kind === 'f' || kind === 'ff');
-    // Nur ein zweiter Haken derselben Aufgabe auf demselben Fleck entfällt – ein Haken neben einem f bleibt (Wunsch der Lehrkraft, 23.12.2026).
-    if (ok && !lines.has(e) && done.some(r => !r.row && r.ok && r.a === e.a && Math.abs(r.y - y) < size * 0.6 && Math.abs(r.x - e.x * cv.width) < size * 0.9)) return;
+    // Kein Zeichen wird weggelassen, auch kein doppelt gesetzter Haken: Es rückt neben das erste (Wunsch der Lehrkraft, 23.12.2026).
     // Text bleibt in seiner Spalte (Vorlage: links endet an der Mitte) und läuft nicht über Tabellenlinien: erst kleiner, dann nur das Ergebnis.
     const W = cv.width, H = cv.height, auto = !e.fix && !e.own;
     const at = spots.get(e); let px = at.px, cell = auto ? at.cell : null; y = at.y;
@@ -5351,8 +5362,6 @@ function examStamp(cv, ex, d, pageKey, grade) {
         if (cc && cc.includes('=') && ex0 + wOf(full(), s) > colEnd) cc = cc.slice(cc.lastIndexOf('=') + 1).trim();   // lange Rechnungen: nur das Ergebnis
         if (!fitIn()) {
           cc = ''; ex0 = ax; s = size * 0.95 * zz;
-          // Ein einzelnes f neben einem Haken derselben Antwort widerspricht sich und sagt nichts: weglassen.
-          if (!lines.has(e) && done.some(r => r.ok && Math.abs(r.y - y) < size * 1.7)) return;
         }
       }
       label = full();
