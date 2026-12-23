@@ -5111,22 +5111,28 @@ function assignRows(map, list, s) {
     const two = rs.some(r => r.cell[1] - r.cell[0] < W * 0.6), left = ms[0].left;
     if (two) rs = rs.filter(r => r.cell[1] - r.cell[0] < W * 0.6);   // Zeilen über die ganze Breite gehören zur Überschrift
     // Antwortzeilen stehen im gleichmäßigen Zeilenabstand; was nicht ins Raster passt (Überschrift, Kopfzeile), zählt nicht.
-    let grid = null;
-    // Abstand nur zwischen Zeilen derselben Reihe messen (beide Spalten liegen im schiefen Scan leicht versetzt)
-    const diffs = [];
-    rs.forEach(a => rs.forEach(b => { const v = b.y - a.y; if (v > H * 0.015 && v < H * 0.035 && Math.abs(a.x0 - b.x0) < W * 0.08 && !diffs.some(q => Math.abs(q - v) < 1.5)) diffs.push(v); }));
+    // Jede Reihe (links, rechts) bekommt ihr eigenes Raster: Im schiefen Scan liegen beide leicht versetzt.
+    const sideOf = r => ((two ? (r.cell[0] + r.cell[1]) / 2 < W / 2 : r.x0 < (r.cell[0] + r.cell[1]) / 2) ? 0 : 1);
     const fits = (g, y) => { const q = (y - g.a) / g.dd; return Math.abs(q - Math.round(q)) * g.dd < 6 + Math.abs(y - g.a) * 0.006; };
-    diffs.forEach(dd => rs.forEach(a => {
-      const g = { dd, a: a.y }, hit = rs.filter(r => fits(g, r.y));
-      const err = hit.reduce((n, r) => { const q = (r.y - g.a) / dd; return n + Math.abs(q - Math.round(q)) * dd; }, 0);
-      const sc = hit.length - err / 6;   // viele Zeilen, die genau passen – ein falscher Abstand passt nur ungefähr
-      if (hit.length >= 3 && (!grid || sc > grid.sc)) grid = { dd, a: a.y, n: hit.length, err, sc };
-    }));
-    if (grid) {
-      rs = rs.filter(r => fits(grid, r.y));
-      // Zwei „Zeilen“ fast auf gleicher Höhe in derselben Reihe: Eine ist ein Strich des Schülers, die längere bleibt.
-      rs = rs.filter(r => !rs.some(q => q !== r && Math.abs(q.y - r.y) < grid.dd * 0.5 && Math.abs(q.y - r.y) >= 8 && Math.abs(q.x0 - r.x0) < W * 0.1 && q.x1 - q.x0 > r.x1 - r.x0));
-    }
+    const grids = [0, 1].map(sd => {
+      const part = rs.filter(r => sideOf(r) === sd), diffs = [];
+      let grid = null;
+      part.forEach(a => part.forEach(b => { const v = b.y - a.y; if (v > H * 0.015 && v < H * 0.035 && !diffs.some(q => Math.abs(q - v) < 1.5)) diffs.push(v); }));
+      diffs.forEach(dd => part.forEach(a => {
+        const g = { dd, a: a.y }, hit = part.filter(r => fits(g, r.y));
+        const err = hit.reduce((n, r) => { const q = (r.y - g.a) / dd; return n + Math.abs(q - Math.round(q)) * dd; }, 0);
+        const sc = hit.length - err / 6;   // viele Zeilen, die genau passen – ein falscher Abstand passt nur ungefähr
+        if (hit.length >= 3 && (!grid || sc > grid.sc)) grid = { dd, a: a.y, n: hit.length, err, sc };
+      }));
+      return grid;
+    });
+    // Hat nur eine Reihe genug Zeilen für ein Raster, gilt ihr Zeilenabstand auch für die andere.
+    [0, 1].forEach(sd => { const o = grids[1 - sd], part = rs.filter(r => sideOf(r) === sd); if (!grids[sd] && o && part.length) grids[sd] = { dd: o.dd, a: part[0].y, n: 0, err: 0, sc: 0 }; });
+    const gridOf = col => two ? (grids[left === false ? 1 : 0] || grids[0] || grids[1]) : grids[col];
+    const grid = gridOf(0) || gridOf(1) || null;
+    rs = rs.filter(r => { const g = grids[sideOf(r)]; return !g || fits(g, r.y); });
+    // Zwei „Zeilen“ fast auf gleicher Höhe in derselben Reihe: Eine ist ein Strich des Schülers, die längere bleibt.
+    if (grid) rs = rs.filter(r => !rs.some(q => q !== r && sideOf(q) === sideOf(r) && Math.abs(q.y - r.y) < grid.dd * 0.5 && Math.abs(q.y - r.y) >= 8 && q.x1 - q.x0 > r.x1 - r.x0));
     let seq;
     if (two) {
       // Zwei Spalten („orange“ links, „grün“ rechts): nur die gewählte Spalte, von oben nach unten.
@@ -5187,7 +5193,8 @@ function assignRows(map, list, s) {
     // Wurde eine Zeile nicht erkannt (überschriebene Lücke), bekommt das Zeichen die Rasterzeile auf seiner Höhe.
     if (grid) ms.forEach(m => {
       if (out.has(m.e)) return;
-      const yv = grid.a + Math.round((m.y + bestO * H - grid.a) / grid.dd) * grid.dd;
+      const gg = gridOf(two ? 0 : (m.px < W / 2 ? 0 : 1)); if (!gg) return;
+      const yv = gg.a + Math.round((m.y + bestO * H - gg.a) / gg.dd) * gg.dd;
       if (yv < Math.min(...seq.map(r => r.y)) - 4 || yv > box[1]) return;   // nie in die Überschrift
       const col = two ? 0 : (m.px < W / 2 ? 0 : 1), same = seq.filter(r => r.col === col);
       if (!same.length || same.some(r => Math.abs(r.y - yv) < grid.dd * 0.4) || [...out.values()].some(g => g.row.col === col && g.row.cell === same[0].cell && Math.abs(g.row.y - yv) < grid.dd * 0.4)) return;
