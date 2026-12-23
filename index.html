@@ -5113,27 +5113,26 @@ function assignRows(map, list, s) {
     // Antwortzeilen stehen im gleichmäßigen Zeilenabstand; was nicht ins Raster passt (Überschrift, Kopfzeile), zählt nicht.
     // Jede Reihe (links, rechts) bekommt ihr eigenes Raster: Im schiefen Scan liegen beide leicht versetzt.
     const sideOf = r => ((two ? (r.cell[0] + r.cell[1]) / 2 < W / 2 : r.x0 < (r.cell[0] + r.cell[1]) / 2) ? 0 : 1);
-    const fits = (g, y) => { const q = (y - g.a) / g.dd; return Math.abs(q - Math.round(q)) * g.dd < 4.5 + Math.abs(y - g.a) * 0.006; };
-    const grids = [0, 1].map(sd => {
-      const part = rs.filter(r => sideOf(r) === sd), diffs = [];
-      let grid = null;
-      part.forEach(a => part.forEach(b => { const v = b.y - a.y; if (v > H * 0.015 && v < H * 0.035 && !diffs.some(q => Math.abs(q - v) < 1.5)) diffs.push(v); }));
-      diffs.forEach(dd => part.forEach(a => {
+    const fits = (g, y) => { const q = (y - g.a) / g.dd; return Math.abs(q - Math.round(q)) * g.dd < 4 + Math.abs(y - g.a) * 0.004; };
+    // Der Zeilenabstand ist in beiden Reihen gleich: Er wird gemeinsam bestimmt, die Ausgangszeile je Reihe.
+    const sides = [0, 1].map(sd => rs.filter(r => sideOf(r) === sd)), diffs = [];
+    const bestFor = (part, dd) => {
+      let b = null;
+      part.forEach(a => {
         const g = { dd, a: a.y }, hit = part.filter(r => fits(g, r.y));
         const err = hit.reduce((n, r) => { const q = (r.y - g.a) / dd; return n + Math.abs(q - Math.round(q)) * dd; }, 0);
         const sc = hit.length - err / 6;   // viele Zeilen, die genau passen – ein falscher Abstand passt nur ungefähr
-        if (hit.length >= 3 && (!grid || sc > grid.sc)) grid = { dd, a: a.y, n: hit.length, err, sc };
-      }));
-      return grid;
+        if (!b || sc > b.sc) b = { dd, a: a.y, n: hit.length, err, sc };
+      });
+      return b;
+    };
+    sides.forEach(part => part.forEach(a => part.forEach(b => { const v = b.y - a.y; if (v > H * 0.015 && v < H * 0.035 && !diffs.some(q => Math.abs(q - v) < 1.5)) diffs.push(v); })));
+    let pick = null;
+    diffs.forEach(dd => {
+      const gs = sides.map(p => bestFor(p, dd)), tot = gs.reduce((n, g) => n + (g && g.n >= 2 ? g.sc : 0), 0);
+      if (Math.max(...gs.map(g => g ? g.n : 0)) >= 3 && (!pick || tot > pick.tot)) pick = { tot, gs };
     });
-    // Hat nur eine Reihe genug Zeilen für ein Raster, gilt ihr Zeilenabstand auch für die andere.
-    [0, 1].forEach(sd => {
-      const o = grids[1 - sd], part = rs.filter(r => sideOf(r) === sd); if (grids[sd] || !o || !part.length) return;
-      let b = null;   // Ausgangszeile: die, zu der die meisten eigenen Zeilen passen
-      part.forEach(a => { const g = { dd: o.dd, a: a.y }, hit = part.filter(r => fits(g, r.y)), err = hit.reduce((n, r) => { const q = (r.y - g.a) / g.dd; return n + Math.abs(q - Math.round(q)) * g.dd; }, 0);
-        if (!b || hit.length > b.n || (hit.length === b.n && err < b.err)) b = { dd: o.dd, a: a.y, n: hit.length, err, sc: 0 }; });
-      grids[sd] = b;
-    });
+    const grids = pick ? pick.gs : [null, null];
     const gridOf = col => two ? (grids[left === false ? 1 : 0] || grids[0] || grids[1]) : grids[col];
     const grid = gridOf(0) || gridOf(1) || null;
     rs = rs.filter(r => { const g = grids[sideOf(r)]; return !g || fits(g, r.y); });
