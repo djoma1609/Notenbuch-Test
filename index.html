@@ -5070,38 +5070,89 @@ function answerRows(map) {
   });
   return (map.rows = out.sort((a, b) => a.y - b.y));
 }
-/* Jedes Zeichen in die Zeile seiner Aufgabe (Vorlage der Lehrkraft, 23.12.2026): Die KI trifft oft eine Zeile zu hoch
-   oder zu tief. Darum werden die Zeichen einer Spalte der Reihe nach auf die Antwortzeilen verteilt. */
-function assignRows(map, list) {
-  const { W, H } = map, rows = answerRows(map), far = H * 0.07, groups = [], out = new Map();
-  list.forEach(m => {
-    let best = null, bc = 1e9;
-    rows.forEach(r => {
-      if (Math.abs(r.y - m.y) > far || m.px < r.x0 - W * 0.02 || m.px > (m.cell ? m.cell[1] + W * 0.02 : r.x0 > W / 2 ? W * 1.2 : r.x1 + W * 0.15)) return;
-      if (m.cell && (r.x0 < m.cell[0] - W * 0.03 || r.x1 > m.cell[1] + W * 0.03)) return;
-      const c = Math.abs(r.y - m.y) * 4 + Math.abs(m.px - r.x1); if (c < bc) { bc = c; best = r; }
-    });
-    if (!best) return;
-    let g = groups.find(g => Math.abs(g.x0 - best.x0) < W * 0.06);
-    if (!g) groups.push(g = { x0: best.x0, list: [] });
-    g.list.push(m);
-  });
-  groups.forEach(g => {
-    const units = [];   // doppelt gesetzte Zeichen an derselben Stelle zählen als eines
-    g.list.sort((a, b) => Math.abs(a.y - b.y) < H * 0.008 ? a.ti - b.ti : a.y - b.y).forEach(m => { const u = units[units.length - 1]; if (u && m.y - u.y < H * 0.008 && m.e.t === u.ms[0].e.t && (m.e.c || '') === (u.ms[0].e.c || '') && Math.abs(m.px - u.ms[0].px) < W * 0.1) u.ms.push(m); else units.push({ y: m.y, ms: [m] }); });
-    const rs = rows.filter(r => Math.abs(r.x0 - g.x0) < W * 0.06), n = units.length, k = rs.length, skip = H * 0.08;
-    const cost = Array.from({ length: n + 1 }, (_, i) => new Array(k + 1).fill(i * skip)), how = Array.from({ length: n + 1 }, () => new Array(k + 1).fill(1));
-    for (let i = 1; i <= n; i++) for (let j = 1; j <= k; j++) {
-      let c = cost[i][j - 1], w = 0;
-      if (cost[i - 1][j] + skip < c) { c = cost[i - 1][j] + skip; w = 1; }
-      const dy = Math.abs(units[i - 1].y - rs[j - 1].y);
-      if (dy <= far && cost[i - 1][j - 1] + dy < c) { c = cost[i - 1][j - 1] + dy; w = 2; }
-      cost[i][j] = c; how[i][j] = w;
+/* Kästen der Aufgaben: Bereiche der Seite, die links und rechts von Tabellenlinien eingefasst sind. */
+function tableBoxes(map, s) {
+  if (map.boxes) return map.boxes;
+  const out = [], step = Math.max(4, s * 0.4);
+  for (let y = s; y < map.H - s; y += step) {
+    if (!tableCell(map, map.W / 2, y, s)) continue;
+    const b = out[out.length - 1];
+    if (b && y - b[1] <= step * 1.5) b[1] = y; else out.push([y, y]);
+  }
+  return (map.boxes = out.map(b => [b[0] - s, b[1] + s]));
+}
+/* Echte Antwortzeilen mit ihrer Tabellenzelle: Davor steht Gedrucktes („7 · 8 =“), und es ist kein Punktefeld. */
+function taskRows(map, s) {
+  if (map.trows) return map.trows;
+  const { W, H } = map, pts = pointBlanks(map);
+  return (map.trows = answerRows(map).filter(r => {
+    if (pts.some(f => Math.abs(f.y - r.y) < 12 && f.x < r.x1 && f.x + f.w > r.x0)) return false;
+    r.cell = tableCell(map, r.x0 + 5, r.y - s * 0.3, s);
+    if (!r.cell) return false;
+    const l = Math.max(r.cell[0], r.x0 - W * 0.07);
+    return r.x0 - 4 - l > 8 && map.share(l, r.y - H * 0.011, r.x0 - 4, r.y - 2) > 0.015;
+  }));
+}
+/* Jedes Zeichen in die Zeile seiner Teilaufgabe (Vorgabe der Lehrkraft, 23.12.2026: der Reihe nach ordnen, nichts verschwindet).
+   Die KI trifft die Stelle nur ungefähr, setzt manchmal zwei Zeichen auf denselben Punkt oder in die falsche Spalte. Verlässlich
+   ist die Reihenfolge: Das erste Zeichen einer Aufgabe gehört zur ersten Antwortzeile ihres Kastens, das zweite zur zweiten usw.
+   Fehlen Zeichen (nicht bearbeitete Zeilen), entscheidet die Höhe, welche Zeilen frei bleiben. */
+function assignRows(map, list, s) {
+  const { W, H } = map, out = new Map(), boxes = tableBoxes(map, s), rows = taskRows(map, s), groups = new Map();
+  list.forEach(m => { if (m.gk == null) return; if (!groups.has(m.gk)) groups.set(m.gk, []); groups.get(m.gk).push(m); });
+  groups.forEach(ms => {
+    ms.sort((a, b) => a.ti - b.ti || a.n - b.n);
+    const ys = ms.map(m => m.y).sort((a, b) => a - b), mid = ys[ys.length >> 1];
+    const box = boxes.slice().sort((a, b) => Math.max(a[0] - mid, mid - a[1], 0) - Math.max(b[0] - mid, mid - b[1], 0))[0];
+    if (!box) return;
+    let rs = rows.filter(r => r.y > box[0] && r.y < box[1]);
+    const two = rs.some(r => r.cell[1] - r.cell[0] < W * 0.6), left = ms[0].left;
+    let seq;
+    if (two) {
+      // Zwei Spalten („orange“ links, „grün“ rechts): nur die gewählte Spalte, von oben nach unten.
+      if (left != null) rs = rs.filter(r => ((r.cell[0] + r.cell[1]) / 2 < W / 2) === left);
+      seq = [];
+      rs.slice().sort((a, b) => a.y - b.y || a.x0 - b.x0).forEach(r => {
+        const q = seq[seq.length - 1];
+        if (q && Math.abs(q.y - r.y) < 8 && Math.abs(q.cell[0] - r.cell[0]) < 8) { q.x0 = Math.min(q.x0, r.x0); q.x1 = Math.max(q.x1, r.x1); }
+        else seq.push({ x0: r.x0, x1: r.x1, y: r.y, cell: r.cell, col: 0 });
+      });
+    } else {
+      // Ein Kasten für alle („a) bis f)“ links, „g) bis l)“ rechts): erst die linke Reihe, dann die rechte.
+      seq = rs.map(r => ({ x0: r.x0, x1: r.x1, y: r.y, cell: r.cell, col: r.x0 < (r.cell[0] + r.cell[1]) / 2 ? 0 : 1 })).sort((a, b) => a.col - b.col || a.y - b.y);
+    }
+    const n = ms.length, k = seq.length;
+    if (!k) return;
+    // Zuordnung in fester Reihenfolge; die KI liegt oft gleichmäßig eine Zeile daneben, darum wird der beste gemeinsame Versatz gesucht.
+    const skipM = H * 0.2, skipR = H * 0.004;
+    let best = null;
+    for (let o = -0.03; o <= 0.0301; o += 0.003) {
+      const cost = Array.from({ length: n + 1 }, (_, i) => new Array(k + 1).fill(0)), how = Array.from({ length: n + 1 }, () => new Array(k + 1).fill(1));
+      for (let i = 0; i <= n; i++) for (let j = 0; j <= k; j++) {
+        if (!i && !j) continue;
+        let c = 1e12, w = 1;
+        if (j && cost[i][j - 1] + skipR < c) { c = cost[i][j - 1] + skipR; w = 0; }
+        if (i && cost[i - 1][j] + skipM < c) { c = cost[i - 1][j] + skipM; w = 1; }
+        if (i && j) { const v = cost[i - 1][j - 1] + Math.abs(ms[i - 1].y + o * H - seq[j - 1].y); if (v < c) { c = v; w = 2; } }
+        cost[i][j] = c; how[i][j] = w;
+      }
+      const total = cost[n][k] + n * 0.3 * Math.abs(o) * H;
+      if (!best || total < best.total) best = { total, how };
     }
     for (let i = n, j = k; i > 0 && j > 0;) {
-      const w = how[i][j];
-      if (w === 0) j--; else if (w === 1) i--; else { units[i - 1].ms.forEach(m => out.set(m.e, rs[j - 1])); i--; j--; }
+      const w = best.how[i][j];
+      if (w === 0) j--; else if (w === 1) i--; else { out.set(ms[i - 1].e, { row: seq[j - 1] }); i--; j--; }
     }
+    // Stelle hinter der Zeile; enden die Lücken einer Reihe an derselben Stelle, stehen die Zeichen genau untereinander.
+    const got = ms.map(m => out.get(m.e)).filter(Boolean);
+    got.forEach(g => { const p = behindRow(map, g.row, s, g.row.cell[1]); g.x = p.x; g.y = p.y; });
+    [0, 1].forEach(col => {
+      const c = got.filter(g => g.row.col === col); if (c.length < 2) return;
+      const ends = c.map(g => g.row.x1).sort((a, b) => a - b), me = ends[ends.length >> 1];
+      const al = c.filter(g => Math.abs(g.row.x1 - me) < W * 0.02); if (al.length < 2) return;
+      const xs = al.map(g => g.x).sort((a, b) => a - b), mx = xs[xs.length >> 1], x = Math.max(...xs.filter(v => v <= mx + s));
+      al.forEach(g => { if (g.x < x) g.x = Math.min(x, g.row.cell[1] - s * 0.6); });
+    });
   });
   return out;
 }
@@ -5152,13 +5203,14 @@ function examStamp(cv, ex, d, pageKey, grade) {
     boxes.push({ x, y: y - s * 0.8, w, h: s }); return x;
   };
   // Liegt ein Zeichen auf Schrift, Linie oder einer anderen Anmerkung, rückt es auf die nächste freie Stelle in seiner Nähe.
-  const freeSpot = (x, y, w, s, lo, hi) => {
+  const freeSpot = (x, y, w, s, lo, hi, tight) => {
     if (!map) return { x, y, c: 0 };
     const hit = (px, py) => boxes.some(r => px < r.x + r.w && px + w > r.x && py - s * 0.7 < r.y + r.h && py + s * 0.1 > r.y);
     const cost = (px, py) => map.dark(px, py - s * 0.66, px + w, py + s * 0.08) / (s * s) + (hit(px, py) ? 10 : 0) + 0.035 * Math.abs(py - y) / s + 0.014 * Math.abs(px - x) / s;
     let best = { x, y }, c = cost(x, y);
     if (c < 0.025) return Object.assign(best, { c });
-    for (let j = -12; j <= 12; j++) for (let i = -8; i <= 10; i++) {
+    const jj = tight ? 2 : 12;   // tight: das Zeichen hat seine Zeile und weicht nur etwas nach rechts aus
+    for (let j = -jj; j <= jj; j++) for (let i = tight ? 0 : -8; i <= 10; i++) {
       const py = y + j * s * 0.1, px = Math.max(lo, Math.min(x + i * s * 0.25, hi - w));
       const n = cost(px, py); if (n < c - 0.008) { c = n; best = { x: px, y: py }; }
     }
@@ -5166,7 +5218,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
   };
   // Vorab: in welcher Spalte und Zeile jedes Zeichen steht.
   const spots = new Map(), LV0 = examLevels(ex);
-  (hide.m ? [] : d.m || []).forEach(e => {
+  (hide.m ? [] : d.m || []).forEach((e, n) => {
     if (e.pg !== pageKey || isLine(e)) return;
     const W = cv.width, H = cv.height, auto = !e.fix && !e.own, s = size * 0.95 * (e.fix ? e.z || 1 : Math.max(0.75, e.z || 1));
     let px = e.x * W, y = e.y * H, cell = tableCell(map, px, y - s * 0.3, s);
@@ -5188,10 +5240,11 @@ function examStamp(cv, ex, d, pageKey, grade) {
       const c = tableCell(map, px - W * off, y - s * 0.3, s);
       if (c && px > c[1]) { cell = c; px = c[1] - s; break; }
     }
-    spots.set(e, { e, px, y, cell, auto, ti: ex.tasks.findIndex(t => t.id === e.a) });
+    const lvT = task && LV0 ? ((d.lv || {})[e.a] == null ? LV0.length - 1 : d.lv[e.a]) : null;
+    spots.set(e, { e, px, y, cell, auto, n, ti: ex.tasks.findIndex(t => t.id === e.a), gk: task ? String(task.name || task.id).replace(/(\d)\s*[a-z]\)?$/i, '$1') : null, left: lvT == null ? null : lvT === 0 });
   });
-  const lines = map ? assignRows(map, [...spots.values()].filter(m => !m.e.miss && !m.e.own)) : new Map();
-  lines.forEach((r, e) => { const o = spots.get(e); if (o.auto) o.cell = tableCell(map, r.x1, r.y - size * 0.3, size * 0.95) || o.cell; });
+  const lines = map ? assignRows(map, [...spots.values()].filter(m => !m.e.miss && !m.e.own), size * 0.95) : new Map();
+  lines.forEach((g, e) => { const o = spots.get(e); if (o.auto) o.cell = g.row.cell; });
 
   (hide.m ? [] : d.m || []).forEach((e, i) => {
     if (e.pg !== pageKey) return;
@@ -5205,16 +5258,19 @@ function examStamp(cv, ex, d, pageKey, grade) {
     // Die kurzen Striche an der Fehlerstelle (sx, sy) zeichnen wir nicht mehr: ohne Bezug wirkten sie wie
     // zufällige Schrägstriche und ließen sich nicht löschen (Wunsch der Lehrkraft, 08.12.2026). Das f steht jetzt direkt neben der Antwort.
     // Unklar, aber die Aufgabe zählt 0 Punkte: als f zeigen (Vorlage der Lehrkraft, 23.12.2026).
-    const kind = e.t === 'q' && e.a && d.p[e.a] === 0 ? 'f' : e.t;
+    // Bei voller Punktzahl ist nichts mehr unklar: Haken (jede Antwort bekommt ihr Zeichen, Wunsch der Lehrkraft 23.12.2026).
+    const qTask = e.t === 'q' && e.a ? ex.tasks.find(t => t.id === e.a) : null;
+    const qFull = qTask && d.p[e.a] != null && d.p[e.a] >= examTaskMax(ex, qTask, LV0 ? ((d.lv || {})[e.a] == null ? LV0.length - 1 : d.lv[e.a]) : null);
+    const kind = e.t === 'q' && e.a && d.p[e.a] === 0 ? 'f' : qFull ? 'r' : e.t;
     let label = markLabel(Object.assign({}, e, { t: kind })), cc = e.c;
     // Ein Haken, der schon fast an derselben Stelle steht (doppelt gesetzt), wird nicht noch einmal gezeichnet (Wunsch der Lehrkraft, 21.12.2026).
     const ok = kind !== 'q' && !e.miss && !(kind === 'f' || kind === 'ff');
-    if (ok && done.some(r => (lines.has(e) && r.row ? r.row === lines.get(e) : Math.abs(r.y - y) < size * 0.6) && Math.abs(r.x - e.x * cv.width) < size * 2.6)) return;
+    if (ok && !lines.has(e) && done.some(r => !r.row && Math.abs(r.y - y) < size * 0.6 && Math.abs(r.x - e.x * cv.width) < size * 2.6)) return;
     // Text bleibt in seiner Spalte (Vorlage: links endet an der Mitte) und läuft nicht über Tabellenlinien: erst kleiner, dann nur das Ergebnis.
     const W = cv.width, H = cv.height, auto = !e.fix && !e.own;
     const at = spots.get(e); let px = at.px, cell = auto ? at.cell : null; y = at.y;
     const colStart = cell ? cell[0] : (e.x < 0.5 ? 0.04 : 0.51) * W, colEnd = cell ? cell[1] : (e.x < 0.5 ? 0.49 : 0.97) * W;
-    const snap = auto && lines.has(e) ? behindRow(map, lines.get(e), s, colEnd) : null;
+    const snap = auto && lines.has(e) ? lines.get(e) : null;
     if (snap) { px = snap.x; y = snap.y; }
     const ax = cell ? Math.max(colStart, Math.min(px, colEnd - s * 0.6)) : px; let ex0 = ax;
 
@@ -5236,7 +5292,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
         if (!fitIn()) {
           cc = ''; ex0 = ax; s = size * 0.95 * zz;
           // Ein einzelnes f neben einem Haken derselben Antwort widerspricht sich und sagt nichts: weglassen.
-          if (done.some(r => r.ok && Math.abs(r.y - y) < size * 1.7)) return;
+          if (!lines.has(e) && done.some(r => r.ok && Math.abs(r.y - y) < size * 1.7)) return;
         }
       }
       label = full();
@@ -5244,7 +5300,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
     let wide = label ? handWidth(label, s, 70 + i) : s * 0.6;
     const y0 = e.y * cv.height, sy = y;
     const place = () => { let q = fitX(ex0, wide, cv.width); if (cell) q = Math.max(colStart, Math.min(q, colEnd - wide));
-      return auto ? freeSpot(q, sy, wide, s, colStart, cell ? colEnd : Math.max(colEnd, q + wide)) : { x: q, y: sy, c: 0 }; };
+      return auto ? freeSpot(q, sy, wide, s, colStart, cell ? colEnd : Math.max(colEnd, q + wide), !!snap) : { x: q, y: sy, c: 0 }; };
     let spot = place();
     // Ist ringsum kein Platz frei (dichter Text bei Sachaufgaben), lieber etwas kleiner schreiben als über den Text.
     while (label && auto && spot.c > 0.09 && s > size * 0.95 * zz * 0.66) { s *= 0.85; wide = handWidth(label, s, 70 + i); spot = place(); }
