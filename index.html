@@ -5153,7 +5153,7 @@ function assignRows(map, list, s) {
       seq = rs.map(r => ({ x0: r.x0, x1: r.x1, f1: r.f1, y: r.y, cell: r.cell, col: r.x0 < (r.cell[0] + r.cell[1]) / 2 ? 0 : 1 })).sort((a, b) => a.col - b.col || a.y - b.y);
     }
     const n = ms.length, k = seq.length;
-    if (!k || (!grid && k < n)) return;   // Aufgaben mit freiem Text haben keine Antwortzeilen: Zeichen bleiben, wo sie sind
+    if (!k || !grid) return;   // ohne gleichmäßige Antwortzeilen (freier Text) bleibt das Zeichen bei seiner Antwort – nie auf Überschrift oder Kopfzeile   // Aufgaben mit freiem Text haben keine Antwortzeilen: Zeichen bleiben, wo sie sind
     // Steht in der Lücke etwas Geschriebenes? Zeichen gehören zu bearbeiteten Zeilen, leere bleiben eher frei.
     seq.forEach(r => { r.ink = map.share(r.x0, r.y - H * 0.016, r.f1 || r.x1, r.y - 3) > 0.02; });
     // Zuordnung in fester Reihenfolge; die KI liegt oft gleichmäßig eine Zeile daneben, darum wird der beste gemeinsame Versatz gesucht.
@@ -5299,9 +5299,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
       if (left !== (lv === 0)) {
         const other = tableCell(map, px + (lv === 0 ? -1 : 1) * (cell[1] - cell[0]), y - s * 0.3, s);
         if (other) {
-          px = other[0] + (px - cell[0]); cell = other;
-          const row = (d.pos || {})[e.a];
-          if (row && row.pg === pageKey && (d.m || []).filter(o => o.a === e.a && o.pg === pageKey).length === 1) y = row.y * H;
+          px = other[0] + (px - cell[0]); cell = other;   // gleiche Höhe, andere Spalte (nicht in die Kopfzeile)
         }
       }
     }
@@ -5318,7 +5316,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
       const hb = (map.pb || (map.pb = pointBlanks(map))).find(f => y > f.y - H * 0.02 && y < f.y + H * 0.008);
       if (hb) {
         const wantLeft = lvT == null ? px < W / 2 : lvT === 0;
-        const c = tableCell(map, wantLeft ? W * 0.27 : W * 0.73, hb.y + s * 2.2, s), box = tableBoxes(map, size * 0.95).find(b => hb.y > b[0] - 4 && hb.y < b[1]);
+        const c = tableCell(map, wantLeft ? W * 0.27 : W * 0.73, hb.y + s * 2.2, s), box = tableBoxes(map, size * 0.95).find(b => hb.y > b[0] - 4 && hb.y < b[0] + H * 0.03);   // nur die Kopfzeile oben im Kasten
         if (c && box) { cell = c; px = Math.max(c[0] + s * 0.3, Math.min(px, c[1] - s)); under = { top: hb.y + s * 1.9, bot: Math.min(box[1] - 3, hb.y + s * 6) }; y = under.top; }
       }
     }
