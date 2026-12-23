@@ -5087,7 +5087,7 @@ function assignRows(map, list) {
   });
   groups.forEach(g => {
     const units = [];   // doppelt gesetzte Zeichen an derselben Stelle zählen als eines
-    g.list.sort((a, b) => a.y - b.y).forEach(m => { const u = units[units.length - 1]; if (u && m.y - u.y < H * 0.008 && m.e.t === u.ms[0].e.t && (m.e.c || '') === (u.ms[0].e.c || '') && Math.abs(m.px - u.ms[0].px) < W * 0.1) u.ms.push(m); else units.push({ y: m.y, ms: [m] }); });
+    g.list.sort((a, b) => Math.abs(a.y - b.y) < H * 0.008 ? a.ti - b.ti : a.y - b.y).forEach(m => { const u = units[units.length - 1]; if (u && m.y - u.y < H * 0.008 && m.e.t === u.ms[0].e.t && (m.e.c || '') === (u.ms[0].e.c || '') && Math.abs(m.px - u.ms[0].px) < W * 0.1) u.ms.push(m); else units.push({ y: m.y, ms: [m] }); });
     const rs = rows.filter(r => Math.abs(r.x0 - g.x0) < W * 0.06), n = units.length, k = rs.length, skip = H * 0.06;
     const cost = Array.from({ length: n + 1 }, (_, i) => new Array(k + 1).fill(i * skip)), how = Array.from({ length: n + 1 }, () => new Array(k + 1).fill(1));
     for (let i = 1; i <= n; i++) for (let j = 1; j <= k; j++) {
@@ -5182,7 +5182,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
         }
       }
     }
-    spots.set(e, { e, px, y, cell, auto });
+    spots.set(e, { e, px, y, cell, auto, ti: ex.tasks.findIndex(t => t.id === e.a) });
   });
   const lines = map ? assignRows(map, [...spots.values()].filter(m => !m.e.miss && !m.e.own)) : new Map();
 
