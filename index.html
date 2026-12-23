@@ -5072,7 +5072,7 @@ function answerRows(map) {
 /* Jedes Zeichen in die Zeile seiner Aufgabe (Vorlage der Lehrkraft, 23.12.2026): Die KI trifft oft eine Zeile zu hoch
    oder zu tief. Darum werden die Zeichen einer Spalte der Reihe nach auf die Antwortzeilen verteilt. */
 function assignRows(map, list) {
-  const { W, H } = map, rows = answerRows(map), far = H * 0.045, groups = [], out = new Map();
+  const { W, H } = map, rows = answerRows(map), far = H * 0.07, groups = [], out = new Map();
   list.forEach(m => {
     let best = null, bc = 1e9;
     rows.forEach(r => {
@@ -5088,7 +5088,7 @@ function assignRows(map, list) {
   groups.forEach(g => {
     const units = [];   // doppelt gesetzte Zeichen an derselben Stelle zählen als eines
     g.list.sort((a, b) => Math.abs(a.y - b.y) < H * 0.008 ? a.ti - b.ti : a.y - b.y).forEach(m => { const u = units[units.length - 1]; if (u && m.y - u.y < H * 0.008 && m.e.t === u.ms[0].e.t && (m.e.c || '') === (u.ms[0].e.c || '') && Math.abs(m.px - u.ms[0].px) < W * 0.1) u.ms.push(m); else units.push({ y: m.y, ms: [m] }); });
-    const rs = rows.filter(r => Math.abs(r.x0 - g.x0) < W * 0.06), n = units.length, k = rs.length, skip = H * 0.06;
+    const rs = rows.filter(r => Math.abs(r.x0 - g.x0) < W * 0.06), n = units.length, k = rs.length, skip = H * 0.08;
     const cost = Array.from({ length: n + 1 }, (_, i) => new Array(k + 1).fill(i * skip)), how = Array.from({ length: n + 1 }, () => new Array(k + 1).fill(1));
     for (let i = 1; i <= n; i++) for (let j = 1; j <= k; j++) {
       let c = cost[i][j - 1], w = 0;
