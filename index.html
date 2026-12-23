@@ -5185,6 +5185,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
     spots.set(e, { e, px, y, cell, auto, ti: ex.tasks.findIndex(t => t.id === e.a) });
   });
   const lines = map ? assignRows(map, [...spots.values()].filter(m => !m.e.miss && !m.e.own)) : new Map();
+  lines.forEach((r, e) => { const o = spots.get(e); if (o.auto) o.cell = tableCell(map, r.x1, r.y - size * 0.3, size * 0.95) || o.cell; });
 
   (hide.m ? [] : d.m || []).forEach((e, i) => {
     if (e.pg !== pageKey) return;
@@ -5315,20 +5316,36 @@ function examStamp(cv, ex, d, pageKey, grade) {
     const z = sp.z || 1, st = fmtP(sum) + '/' + fmtP(examMax(ex)) + ' P.', nt = 'Note ' + grade;
     const w = Math.max(hide.sum ? 0 : handWidth(st, size * 1.1 * z, 31), grade && !hide.note ? handWidth(nt, size * 1.25 * z, 37) : 0);
     let sx = fitX(sp.x * cv.width, w, cv.width), sy = sp.y * cv.height;
-    // Liegt der Block auf Schrift oder einer Tabelle: in den nächsten freien Platz darunter, sonst darüber (Vorlage der Lehrkraft, 23.12.2026).
+    // Liegt der Block auf Schrift oder einer Tabelle: freien Platz suchen – zweizeilig, sonst kleiner, sonst in einer Zeile
+    // (Vorlage der Lehrkraft, 23.12.2026).
+    let one = false, zs = z;
     if (!sp.fix && map) {
-      const up = size * z, h = size * 2.7 * z, free = (x, y) => map.dark(x - 6, y - up - 4, x + w + 6, y - up + h) / (w * h) < 0.004
-        && !boxes.some(r => x < r.x + r.w && x + w > r.x && y - up < r.y + r.h && y - up + h > r.y);
-      if (!free(sx, sy)) {
-        const xs = [sx, cv.width * 0.93 - w, cv.width * 0.82 - w, cv.width * 0.6 - w / 2], step = size * 0.25, found = [];
-        for (let y = sy; y - up + h < cv.height - 4 && !found.length; y += step) xs.forEach(x => { if (!found.length && free(x, y)) found.push([x, y]); });
-        for (let y = sy; y - up > 4 && !found.length; y -= step) xs.forEach(x => { if (!found.length && free(x, y)) found.push([x, y]); });
-        if (found.length) [sx, sy] = found[0];
+      const free = (x, y, bw, up, h) => x > 4 && x + bw < cv.width - 4 && y - up > 4 && y - up + h < cv.height - 4
+        && map.dark(x - 4, y - up - 2, x + bw + 4, y - up + h) < size * 0.8
+        && !boxes.some(r => x < r.x + r.w && x + bw > r.x && y - up < r.y + r.h && y - up + h > r.y);
+      const two = !hide.sum && grade && !hide.note;
+      const shape = (f, line) => line
+        ? { f, line, w: handWidth(st + '   ' + nt, size * 1.1 * z * f, 31), up: size * z * f * 0.95, h: size * z * f * 1.2 }
+        : { f, line, w: w * f, up: size * z * f, h: size * z * f * (two ? 2.7 : 1.3) };
+      const shapes = [shape(1), shape(0.8)].concat(two ? [shape(0.9, true), shape(0.7, true)] : [shape(0.65)]);
+      if (!free(sx, sy, w, size * z, size * z * (two ? 2.7 : 1.3))) {
+        for (const q of shapes) {
+          let best = null, bc = 1e9;
+          for (let y = Math.max(q.up + 6, sy - cv.height * 0.14); y - q.up + q.h < cv.height - 4; y += size * 0.2)
+            for (const x of [sx, cv.width * 0.93 - q.w, cv.width * 0.82 - q.w, cv.width * 0.6 - q.w / 2, cv.width * 0.08]) {
+              const c = Math.abs(y - sy) + 0.15 * Math.abs(x - sx) + (y < sy ? cv.height * 0.02 : 0);
+              if (c < bc && free(x, y, q.w, q.up, q.h)) { bc = c; best = [x, y]; }
+            }
+          if (best) { [sx, sy] = best; one = !!q.line; zs = z * q.f; break; }
+        }
       }
     }
-    EXAM_SHIFT.set(sp, [sx / cv.width - sp.x, sy / cv.height - sp.y, 1]);
-    if (!hide.sum) handText(ctx, st, sx, sy, size * 1.1 * z, 31);
-    if (grade && !hide.note) handText(ctx, nt, sx, sy + size * z * (hide.sum ? 0 : 1.35), size * 1.25 * z, 37);
+    EXAM_SHIFT.set(sp, [sx / cv.width - sp.x, sy / cv.height - sp.y, zs / z]);
+    if (one) handText(ctx, st + '   ' + nt, sx, sy, size * 1.1 * zs, 31);
+    else {
+      if (!hide.sum) handText(ctx, st, sx, sy, size * 1.1 * zs, 31);
+      if (grade && !hide.note) handText(ctx, nt, sx, sy + size * zs * (hide.sum ? 0 : 1.35), size * 1.25 * zs, 37);
+    }
   }
 }
 /* Bild einer Seite so laden, dass es sich weiterverarbeiten lässt (für KI und Teilen). */
@@ -6388,8 +6405,8 @@ function examDialog(cls, tab, st, col) {
       del: () => { d.m = d.m.filter(x => x !== e); } }); } });
     const sp = d.pos.sum;
     if (sp && sp.pg === pk && (!hd.sum || !hd.note) && examSum(ex, d) != null) {
-      const z = sp.z || 1, wpx = Math.max(hw * 4 * W * z, handWidth(fmtP(examSum(ex, d)) + '/' + fmtP(examMax(ex)) + ' P.', size * 1.1 * z, 31)), sh = EXAM_SHIFT.get(sp) || [0, 0], x = fx(sp.x + sh[0], wpx), y = sp.y + sh[1];
-      const pin = () => { if (!sp.fix) { sp.x = x; sp.y = y; sp.fix = 1; EXAM_SHIFT.delete(sp); } };
+      const z = sp.z || 1, wpx = Math.max(hw * 4 * W * z, handWidth(fmtP(examSum(ex, d)) + '/' + fmtP(examMax(ex)) + ' P.', size * 1.1 * z, 31)), sh = EXAM_SHIFT.get(sp) || [0, 0, 1], x = fx(sp.x + sh[0], wpx), y = sp.y + sh[1];
+      const pin = () => { if (!sp.fix) { sp.x = x; sp.y = y; sp.fix = 1; if (sh[2] < 1) sp.z = +(z * sh[2]).toFixed(2); EXAM_SHIFT.delete(sp); } };
       out.push({ ref: 'pos:sum', x, y: y - sf * z, w: wpx / W, h: sf * 2.8 * z, scale: f => { pin(); zoomer(sp)(f); },
         move: (dx, dy) => { pin(); sp.x += dx; sp.y += dy; }, del: () => { delete d.pos.sum; } });
     }
