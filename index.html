@@ -5045,7 +5045,7 @@ function tableCell(map, ax, y, s) {
 /* Antwortlücken („7 · 8 = ____“): kurze waagrechte Linien, hinter die Haken und f gehören. */
 function answerBlanks(map) {
   if (map.answers) return map.answers;
-  const { W, H, m } = map, out = [];
+  const { W, H, m } = map, out = [], longs = [];
   for (let y = 2; y < H - 2; y++) {
     let x0 = -1, gap = 0;
     for (let x = 0; x <= W; x++) {
@@ -5053,12 +5053,14 @@ function answerBlanks(map) {
       if (on) { if (x0 < 0) x0 = x; gap = 0; continue; }
       if (x0 < 0 || (++gap <= 3 && x < W)) continue;
       const end = x - gap + 1, L = end - x0, a = x0; x0 = -1; gap = 0;
-      if (L < W * 0.05 || L > W * 0.19 || map.share(a, y - 9, end, y - 5) > 0.5) continue;
+      if (L > W * 0.19) { longs.push([a, end, y]); continue; }
+      if (L < W * 0.05 || map.share(a, y - 9, end, y - 5) > 0.5) continue;
       const o = out.find(b => Math.abs(b.y - y) < 8 && a < b.x1 && end > b.x0);
       if (!o) out.push({ x0: a, x1: end, y });
     }
   }
-  return (map.answers = out);
+  // Ein schief gescannter Tabellenstrich zerfällt in Stücke: Was eine lange Linie fortsetzt, ist keine Lücke.
+  return (map.answers = out.filter(b => !longs.some(l => Math.abs(l[2] - b.y) <= 8 && l[0] < b.x1 + 10 && l[1] > b.x0 - 10)));
 }
 /* Antwortzeilen: Lücken auf gleicher Höhe („17 ___ dm² 30 ___ cm²“) sind eine Zeile. */
 function answerRows(map) {
@@ -5121,6 +5123,15 @@ function assignRows(map, list, s) {
       // Ein Kasten für alle („a) bis f)“ links, „g) bis l)“ rechts): erst die linke Reihe, dann die rechte.
       seq = rs.map(r => ({ x0: r.x0, x1: r.x1, y: r.y, cell: r.cell, col: r.x0 < (r.cell[0] + r.cell[1]) / 2 ? 0 : 1 })).sort((a, b) => a.col - b.col || a.y - b.y);
     }
+    seq = [0, 1].flatMap(col => {
+      const c = seq.filter(r => r.col === col).sort((a, b) => a.y - b.y);
+      const ds = c.slice(1).map((r, i) => r.y - c[i].y).filter(v => v > H * 0.015 && v < H * 0.035).sort((a, b) => a - b);
+      if (ds.length < 2) return c;
+      const dd = ds[ds.length >> 1], fits = (a, r) => { const q = (r.y - a.y) / dd; return Math.abs(q - Math.round(q)) * dd < 7 + Math.abs(r.y - a.y) * 0.012; };
+      let keep = c;
+      c.forEach(a => { const f = c.filter(r => fits(a, r)); if (f.length > keep.length || keep === c) keep = f; });
+      return keep;
+    });
     const n = ms.length, k = seq.length;
     if (!k) return;
     // Zuordnung in fester Reihenfolge; die KI liegt oft gleichmäßig eine Zeile daneben, darum wird der beste gemeinsame Versatz gesucht.
