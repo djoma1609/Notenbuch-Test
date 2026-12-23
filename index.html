@@ -5311,7 +5311,18 @@ function examStamp(cv, ex, d, pageKey, grade) {
       if (c && px > c[1]) { cell = c; px = c[1] - s; break; }
     }
     const lvT = task && LV0 ? ((d.lv || {})[e.a] == null ? LV0.length - 1 : d.lv[e.a]) : null;
-    spots.set(e, { e, px, y, cell, auto, n, ti: ex.tasks.findIndex(t => t.id === e.a), gk: task ? GI.get(task.id).gk : null, gi: task ? GI.get(task.id).gi : 0, gt: task ? GN[GI.get(task.id).gk] : 1, left: lvT == null ? null : lvT === 0 });
+    // In der Kopfzeile („orange ☐ ___ / 3 P“) steht kein Zeichen: Es gehört unter die Antwort in der gewählten Spalte
+    // (Wunsch der Lehrkraft, 23.12.2026).
+    let under = null;
+    if (auto && map && task && !e.miss) {
+      const hb = (map.pb || (map.pb = pointBlanks(map))).find(f => y > f.y - H * 0.02 && y < f.y + H * 0.008);
+      if (hb) {
+        const wantLeft = lvT == null ? px < W / 2 : lvT === 0;
+        const c = tableCell(map, wantLeft ? W * 0.27 : W * 0.73, hb.y + s * 2.2, s), box = tableBoxes(map, size * 0.95).find(b => hb.y > b[0] - 4 && hb.y < b[1]);
+        if (c && box) { cell = c; px = Math.max(c[0] + s * 0.3, Math.min(px, c[1] - s)); under = { top: hb.y + s * 1.9, bot: Math.min(box[1] - 3, hb.y + s * 6) }; y = under.top; }
+      }
+    }
+    spots.set(e, { e, px, y, cell, auto, n, under, ti: ex.tasks.findIndex(t => t.id === e.a), gk: task ? GI.get(task.id).gk : null, gi: task ? GI.get(task.id).gi : 0, gt: task ? GN[GI.get(task.id).gk] : 1, left: lvT == null ? null : lvT === 0 });
   });
   const lines = map ? assignRows(map, [...spots.values()].filter(m => !m.e.miss && !m.e.own), size * 0.95) : new Map();
   lines.forEach((g, e) => { const o = spots.get(e); if (o.auto) o.cell = g.row.cell; });
@@ -5332,7 +5343,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
     const qTask = e.t === 'q' && e.a ? ex.tasks.find(t => t.id === e.a) : null;
     const qFull = qTask && d.p[e.a] != null && d.p[e.a] >= examTaskMax(ex, qTask, LV0 ? ((d.lv || {})[e.a] == null ? LV0.length - 1 : d.lv[e.a]) : null);
     const kind = e.t === 'q' && e.a && d.p[e.a] === 0 ? 'f' : qFull ? 'r' : e.t;
-    let label = markLabel(Object.assign({}, e, { t: kind })), cc = e.c;
+    let label = markLabel(Object.assign({}, e, { t: kind })), cc = e.c, cc2 = '';
     // Ein Haken, der schon fast an derselben Stelle steht (doppelt gesetzt), wird nicht noch einmal gezeichnet (Wunsch der Lehrkraft, 21.12.2026).
     const ok = kind !== 'q' && !e.miss && !(kind === 'f' || kind === 'ff');
     // Kein Zeichen wird weggelassen, auch kein doppelt gesetzter Haken: Es rückt neben das erste (Wunsch der Lehrkraft, 23.12.2026).
@@ -5355,23 +5366,44 @@ function examStamp(cv, ex, d, pageKey, grade) {
           s = size * 0.95 * zz;
           if (!e.fix && ex0 + wOf(full(), s) > colEnd) ex0 = Math.max(colStart, colEnd - wOf(full(), s));
           const avail = colEnd - ex0, w = wOf(full(), s);
-          if (w > avail) s *= Math.max(cell ? 0.6 : 0.72, avail / w);
+          if (w > avail) s *= Math.max(snap ? (cell ? 0.6 : 0.72) : 0.8, avail / w);   // ohne feste Zeile nie winzig (Wunsch der Lehrkraft, 23.12.2026)
           return wOf(full(), s) <= avail + 1;
         };
         if (cc && cc.includes('=') && ex0 + wOf(full(), s) > colEnd) cc = cc.slice(cc.lastIndexOf('=') + 1).trim();   // lange Rechnungen: nur das Ergebnis
         if (!fitIn()) {
-          cc = ''; ex0 = ax; s = size * 0.95 * zz;
+          // Zu lang für eine Zeile in lesbarer Größe: in zwei Zeilen schreiben statt winzig.
+          let cut = -1;
+          if (!snap && cc) {
+            const fs = size * 0.95 * zz * 0.8, room = colEnd - colStart, mid = cc.length / 2;
+            for (let k = 1; k < cc.length - 1; k++) if (' <,;='.includes(cc[k]) && wOf(kind + '  ' + cc.slice(0, k + 1).trim(), fs) <= room && wOf(kind + '  ' + cc.slice(k + 1).trim(), fs) <= room
+              && (cut < 0 || Math.abs(k - mid) < Math.abs(cut - mid))) cut = k;
+          }
+          if (cut > 0) { cc2 = cc.slice(cut + 1).trim(); cc = cc.slice(0, cut + 1).trim(); ex0 = ax; fitIn(); }
+          else { cc = ''; ex0 = ax; s = size * 0.95 * zz; }
         }
       }
       label = full();
     }
     let wide = label ? handWidth(label, s, 70 + i) : s * 0.6;
+    if (cc2) wide = Math.max(wide, handWidth(kind + '  ' + cc2, s, 70 + i));
     const y0 = e.y * cv.height, sy = y;
     const place = () => { let q = fitX(ex0, wide, cv.width); if (cell) q = Math.max(colStart, Math.min(q, colEnd - wide));
+      if (auto && at.under && !snap && map) {
+        // freie Stelle unter der Antwort: wenig Schrift an der Stelle selbst, Schrift direkt darüber
+        let best = null, bc = 1e9;
+        for (let yy = at.under.top; yy <= at.under.bot; yy += s * 0.15) for (let xx = colStart + 2; xx <= colEnd - wide - 2; xx += s * 0.3) {
+          const dk = map.dark(xx, yy - s * 0.66, xx + wide, yy + s * 0.08) / (s * s);
+          const ht = boxes.some(r => xx < r.x + r.w && xx + wide > r.x && yy - s * 0.7 < r.y + r.h && yy + s * 0.1 > r.y) ? 10 : 0;
+          const c = dk + ht + (map.dark(xx, yy - s * 1.8, xx + wide, yy - s * 0.8) > s * 0.6 ? 0 : 0.04) + 0.002 * (yy - at.under.top) / s;
+          if (c < bc) { bc = c; best = { x: xx, y: yy, c: dk + ht }; }
+        }
+        if (best) return best;
+      }
       return auto ? freeSpot(q, sy, wide, s, colStart, cell ? colEnd : Math.max(colEnd, q + wide), !!snap) : { x: q, y: sy, c: 0 }; };
+
     let spot = place();
     // Ist ringsum kein Platz frei (dichter Text bei Sachaufgaben), lieber etwas kleiner schreiben als über den Text.
-    while (label && auto && spot.c > 0.09 && s > size * 0.95 * zz * 0.66) { s *= 0.85; wide = handWidth(label, s, 70 + i); spot = place(); }
+    while (label && auto && spot.c > 0.09 && s > size * 0.95 * zz * (snap ? 0.66 : 0.8)) { s *= 0.85; wide = handWidth(label, s, 70 + i); spot = place(); }
     const x = spot.x; y = spot.y;
     EXAM_SHIFT.set(e, [x / cv.width - e.x, (y - y0) / cv.height, s / (size * 0.95 * (e.z || 1))]);
     boxes.push({ x, y: y - s * 0.8, w: wide, h: s });
@@ -5380,7 +5412,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
     // f = falsch, ff = Folgefehler; c = richtige Antwort, die daneben geschrieben wird (am Ausgangspunkt eines Folgefehlers)
     if (kind === 'q') { handText(ctx, '?', x, y, s, 70 + i); return; }   // ? = unklar
     if (e.miss && cc) { handText(ctx, cc, x, y, s, 90 + i); return; }   // „4c fehlt“ ohne f
-    if (kind === 'f' || kind === 'ff') { const x2 = handText(ctx, kind, x, y, s, 70 + i); if (cc) handText(ctx, cc, x2 + s * 0.3, y, s, 90 + i); return; }
+    if (kind === 'f' || kind === 'ff') { const x2 = handText(ctx, kind, x, y, s, 70 + i); if (cc) handText(ctx, cc, x2 + s * 0.3, y, s, 90 + i);
+      if (cc2) { handText(ctx, cc2, x2 + s * 0.3, y + s * 0.92, s, 91 + i); boxes.push({ x, y: y + s * 0.12, w: wide, h: s }); } return; }
     if (g['✓'] && g['✓'].length) { handText(ctx, '✓', x, y, s, 70 + i); return; }
     ctx.save(); ctx.strokeStyle = HAND_INK; ctx.lineWidth = s * 0.07; ctx.lineCap = ctx.lineJoin = 'round';   // Ersatz-Haken
     ctx.beginPath(); ctx.moveTo(x, y - s * 0.28); ctx.lineTo(x + s * 0.18, y); ctx.lineTo(x + s * 0.55, y - s * 0.62); ctx.stroke(); ctx.restore();
