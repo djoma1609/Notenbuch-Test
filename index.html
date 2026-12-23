@@ -901,6 +901,7 @@ function mergeState(a, b) {
   if (sNew.hand) out.settings.hand = sNew.hand;
   if ((b.lastBackup || '') > (a.lastBackup || '')) out.lastBackup = b.lastBackup;
   if (a.kiUse || b.kiUse) out.kiUse = mergeKiUse(a.kiUse, b.kiUse);
+  if (a.scanKeys || b.scanKeys) out.scanKeys = { ...b.scanKeys, ...a.scanKeys };   // Schlüssel der Scans: nie einen verlieren
   return out;
 }
 
@@ -3348,12 +3349,22 @@ function download(content, filename, mime) {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
+/* Verschlüsselte Sicherung öffnen: passt der Schlüssel dieses Geräts nicht, nach dem Passwort von damals fragen. */
+async function backupOpen(raw) {
+  if (auth && auth.key && auth.salt === raw.salt) try { return await decryptRaw(raw, auth.key); } catch (e) {}
+  const p = h('input', { type: 'password', autocomplete: 'off' }), msg = h('p', { class: 'hint' });
+  let data = null;
+  await dlg('Verschlüsselte Sicherung', h('div', {}, h('p', { class: 'hint' }, 'Bitte das Passwort eingeben, das beim Erstellen dieser Sicherung galt.'), field('Passwort', p), msg), [{ label: 'Abbrechen', value: null },
+    { label: 'Öffnen', primary: true, fn: async () => { msg.textContent = 'Prüfe …'; try { data = await decryptRaw(raw, await deriveKey(p.value, raw.salt)); return true; } catch (e) { msg.textContent = 'Das Passwort passt nicht.'; return KEEP; } } }]);
+  return data;
+}
 async function backupDialog() {
   const info = h('p', { class: 'hint' }, S.lastBackup ? 'Letzte Sicherung: ' + fmtTs(S.lastBackup, true) : 'Noch keine Sicherung erstellt.');
   const file = h('input', { type: 'file', accept: '.json,application/json', onchange: async e => {
     const f = e.target.files[0]; if (!f) return;
     try {
-      const data = JSON.parse(await f.text());
+      let data = JSON.parse(await f.text());
+      if (data && data.enc) { data = await backupOpen(data); if (!data) { e.target.value = ''; return; } }
       if (!data || !Array.isArray(data.classes)) throw new Error('Das ist keine Pultbuch-Sicherung.');
       const how = await dlg('Sicherung einspielen', h('div', {},
         h('p', {}, '„' + f.name + '“ enthält ' + data.classes.length + ' Klassen.'),
@@ -3364,18 +3375,21 @@ async function backupDialog() {
       ]);
       e.target.value = '';
       if (!how) return;
-      const ui = S.ui;
+      const ui = S.ui, oldKeys = S.scanKeys;
       S = how === 'merge' ? mergeState(S, Object.assign(emptyState(), data)) : Object.assign(emptyState(), data);
       if (how === 'merge') S.ui = ui;
+      if (oldKeys) S.scanKeys = { ...S.scanKeys, ...oldKeys };
       save(); render();
       info.textContent = how === 'merge' ? 'Sicherung zusammengeführt.' : 'Sicherung eingespielt.';
     } catch (err) { info.textContent = 'Fehler: ' + err.message; }
   } });
   await dlg('Sicherung', h('div', {},
     h('p', { class: 'hint' }, 'Die Daten liegen nur im Browser dieses Geräts. Die Sicherungsdatei z. B. in OneDrive ablegen und auf einem anderen Gerät wieder einspielen.'),
-    h('div', { class: 'field' }, h('button', { type: 'button', class: 'primary', onclick: () => {
+    encMust() ? h('p', { class: 'hint' }, 'Die Sicherung ist mit deinem Passwort verschlüsselt. Zum Einspielen brauchst du das Passwort, das beim Sichern galt.') : null,
+    h('div', { class: 'field' }, h('button', { type: 'button', class: 'primary', onclick: async () => {
+      if (encMust() && !(auth && auth.key)) { info.textContent = (auth && !auth.needLogin ? 'Bitte zuerst das Passwort eingeben' : 'Bitte zuerst wieder bei Microsoft anmelden und das Passwort eingeben') + ' (Einstellungen, „Automatischer Abgleich“).'; return; }
       S.lastBackup = new Date().toISOString(); save();
-      download(JSON.stringify(S, null, 1), 'notenbuch-sicherung-' + S.lastBackup.slice(0, 10) + '.json', 'application/json');
+      download(encMust() ? JSON.stringify(await encryptText(JSON.stringify(S))) : JSON.stringify(S, null, 1), 'notenbuch-sicherung-' + S.lastBackup.slice(0, 10) + '.json', 'application/json');
       info.textContent = 'Letzte Sicherung: ' + fmtTs(S.lastBackup, true);
     } }, 'Sicherung herunterladen')),
     field('Sicherung einspielen (zusammenführen oder ersetzen)', file),
@@ -3505,7 +3519,12 @@ const cloud = {
   async meta(token) {
     await ddMigrate(token);
     const r = await fetch(FILE_URL, { headers: { Authorization: 'Bearer ' + token } });
-    if (r.status === 404) return null;
+    if (r.status === 404) {   // Austausch gegen die verschlüsselte Datei wurde unterbrochen: Sie liegt geprüft als „.neu“ da und wird hier fertig umbenannt
+      const hd = { Authorization: 'Bearer ' + token }, n = await fetch(FILE_URL + '.neu', { headers: hd });
+      if (n.status === 404) return null;
+      if (!n.ok) throw await httpError(n);
+      return this.finish((await n.json()).id, hd);
+    }
     if (!r.ok) throw await httpError(r);
     return r.json();
   },
@@ -3542,8 +3561,34 @@ const cloud = {
     const r = await fetch(FILE_URL + ':/content', { method: 'PUT', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'text/plain' }, body: WRAP + '(' + text + ');' });
     if (!r.ok) throw await httpError(r);
     return r.json();
+  },
+  /* Lesbare Datei durch die verschlüsselte ersetzen. Einfaches Überschreiben genügt nicht: OneDrive hebt frühere Fassungen auf.
+     Deshalb neu anlegen, nachprüfen, die alte löschen (liegt dann im Papierkorb der OneDrive), umbenennen. */
+  async replace(token, text, meta) {
+    const hd = { Authorization: 'Bearer ' + token }, body = WRAP + '(' + text + ');';
+    const p = await fetch(FILE_URL + '.neu:/content', { method: 'PUT', headers: { ...hd, 'Content-Type': 'text/plain' }, body });
+    if (!p.ok) throw await httpError(p);
+    const it = await p.json(), back = new TextDecoder().decode(await grBytes(it, hd));
+    const undo = () => fetch(GR_ITEMS + it.id, { method: 'DELETE', headers: hd }).catch(() => {});
+    if (back !== body) { await undo(); throw new Error('Die verschlüsselte Datei ist nicht vollständig angekommen. Es bleibt alles, wie es war.'); }
+    const d = await fetch(GR_ITEMS + meta.id, { method: 'DELETE', headers: { ...hd, 'If-Match': meta.eTag } });
+    if (!d.ok && d.status !== 404) { await undo(); throw d.status === 412 ? new Error('Ein anderes Gerät hat gerade gespeichert. Der Abgleich läuft gleich noch einmal.') : await httpError(d); }
+    return this.finish(it.id, hd);
+  },
+  async finish(id, hd) {
+    const r = await fetch(GR_ITEMS + id + '?@microsoft.graph.conflictBehavior=fail', { method: 'PATCH', headers: { ...hd, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: FILE_URL.slice(FILE_URL.lastIndexOf('/') + 1) }) });
+    if (!r.ok) throw await httpError(r);
+    return r.json();
   }
 };
+/* Inhalt einer OneDrive-Datei als Bytes: erst über die Download-Adresse, sonst über Graph mit Anmeldung. */
+async function grBytes(item, hd) {
+  const url = item['@microsoft.graph.downloadUrl'] || item['@content.downloadUrl'];
+  if (url) try { const r = await fetch(url, { cache: 'no-store' }); if (r.ok) return new Uint8Array(await r.arrayBuffer()); } catch (e) {}
+  const r = await fetch(GR_ITEMS + item.id + '/content', { headers: hd });
+  if (!r.ok) throw await httpError(r);
+  return new Uint8Array(await r.arrayBuffer());
+}
 
 /* ---------- Aufgeräumter App-Ordner (zuerst nur Testseite) ----------
    Alles Technische (Daten-Datei, Scans, Aufträge, Eingang, Stand der Ablage) liegt in einem Ordner
@@ -4080,6 +4125,7 @@ async function scanSync() {
   if (!auth || !navigator.onLine) return;
   if (scanBusy) { scanAgain = true; return; }
   if (syncing) { setTimeout(scanSync, 3000); return; }
+  if (!auth.last || encMust() && !encReady()) return;   // erst wenn feststeht, ob und womit verschlüsselt wird; nach dem Abgleich geht es weiter
   scanBusy = true;
   try {
     const names = await scanStore('readonly', s => s.getAllKeys());
@@ -4088,16 +4134,22 @@ async function scanSync() {
     if (!token) return;
     await ddMigrate(token);
     const headers = { Authorization: 'Bearer ' + token };
+    if (names.length && !encMust() && await encElsewhere(token)) return;
     for (const name of names) {
       const buf = await scanStore('readonly', s => s.get(name));
       if (!buf) continue;
-      const r = await fetch(SCAN_DIR + encodeURIComponent(name) + ':/content', { method: 'PUT', headers: { ...headers, 'Content-Type': /\.docx$/i.test(name) ? 'application/octet-stream' : 'image/jpeg' }, body: buf });
-      if (!r.ok) throw await httpError(r);
+      if (encMust() && !encPlain().has(name)) await encPut(name, buf, headers);
+      else {
+        const r = await fetch(SCAN_DIR + encodeURIComponent(name) + ':/content', { method: 'PUT', headers: { ...headers, 'Content-Type': /\.docx$/i.test(name) ? 'application/octet-stream' : 'image/jpeg' }, body: buf });
+        if (!r.ok) throw await httpError(r);
+      }
       await scanStore('readwrite', s => s.delete(name));
     }
     for (const name of readJson(SCAN_DEL_KEY) || []) {
-      const r = await fetch(SCAN_DIR + encodeURIComponent(name), { method: 'DELETE', headers });
-      if (!r.ok && r.status !== 404) throw await httpError(r);
+      for (const n of encMust() ? [name, name + ENC_EXT] : [name]) {
+        const r = await fetch(SCAN_DIR + encodeURIComponent(n), { method: 'DELETE', headers });
+        if (!r.ok && r.status !== 404) throw await httpError(r);
+      }
       const rest = (readJson(SCAN_DEL_KEY) || []).filter(n => n !== name);
       if (rest.length) localStorage.setItem(SCAN_DEL_KEY, JSON.stringify(rest)); else localStorage.removeItem(SCAN_DEL_KEY);
     }
@@ -4114,14 +4166,122 @@ async function scanUrl(name) {
   const token = await getToken();
   if (!token) throw new Error('Zum Anzeigen bitte bei OneDrive anmelden.');
   await ddMigrate(token);
-  const r = await fetch(SCAN_DIR + encodeURIComponent(name), { headers: { Authorization: 'Bearer ' + token } });
+  const hd = { Authorization: 'Bearer ' + token }, enc = encMust();
+  let r = null, isEnc = false;
+  for (const e of enc ? [true, false] : [false, true]) {
+    r = await fetch(SCAN_DIR + encodeURIComponent(name + (e ? ENC_EXT : '')), { headers: hd }); isEnc = e;
+    if (r.status !== 404) break;
+  }
   if (r.status === 404) throw new Error('Diese Seite wurde in der OneDrive nicht gefunden (evtl. von einem anderen Gerät noch nicht hochgeladen).');
   if (!r.ok) throw await httpError(r);
   const meta = await r.json();
+  if (isEnc) return { url: URL.createObjectURL(new Blob([await encOpen(name, await grBytes(meta, hd))], { type: /\.docx$/i.test(name) ? 'application/octet-stream' : 'image/jpeg' })), enc: true };
   const url = meta['@microsoft.graph.downloadUrl'] || meta['@content.downloadUrl'];
   if (!url) throw new Error('OneDrive hat keine Adresse für das Bild geliefert.');
   return { url };
 }
+/* ---------- Verschlüsselte Scans (Wunsch der Lehrkraft, 23.12.2026) ----------
+   Ist die Verschlüsselung eingeschaltet, liegt jede Seite nur noch als „<Name>.enc“ in der OneDrive. Der Schlüssel dafür ist
+   zufällig und steht in der verschlüsselten Daten-Datei (S.scanKeys = { Kennung: Schlüssel }); so bleiben die Scans auch nach
+   einem neuen Passwort lesbar. Hochgeladen wird erst, wenn dieser Schlüssel sicher in der OneDrive liegt (auth.scanOk).
+   Aufbau: „PBE1“, Länge der Kennung, Kennung, 12 Byte Startwert, Daten (AES-256-GCM, an den Dateinamen gebunden).
+   Lesbar bleiben nur Material und Layout-Vorlagen aus „Leistung erstellen“: Die braucht Claude am Laptop, Schülerdaten gehören dort nicht hinein. */
+const ENC_EXT = '.enc', ENC_LAPTOP = 'Die Daten sind verschlüsselt, der Laptop kann die Arbeiten deshalb nicht lesen. Bitte „Sammelauftrag“ oder „Direkt“ wählen.';
+/* Hat ein anderes Gerät inzwischen verschlüsselt? Vor jedem lesbaren Hochladen von Scans nachsehen, der Abgleich kann noch ausstehen. */
+let plainTag = null;
+async function encElsewhere(token) {
+  const meta = await cloud.meta(token);
+  if (!meta || meta.eTag === plainTag) return false;
+  if (meta.eTag !== auth.etag && meta.eTag !== pushedTag) {
+    const raw = await cloud.download(meta, token);
+    if (raw && raw.enc) { auth.needPw = true; saveAuth(); setSync('pw', PW_MSG); return true; }
+  }
+  plainTag = meta.eTag;
+  return false;
+}
+const encId = () => Object.keys(S.scanKeys || {}).sort()[0] || '';
+const encMust = () => !!(auth && (auth.key || auth.needPw)) || !!encId();
+const encReady = () => !!(auth && auth.key && !auth.needPw && encId() && auth.scanOk === encId());
+function encPlain() {
+  const out = new Set(), lay = l => { if (l) { if (l.datei) out.add(l.datei); (l.seiten || []).forEach(s => out.add(s.name)); } };
+  for (const c of S.classes) for (const t of c.tabs || []) { lay(t.mkLay); for (const col of t.columns || []) if (col.mk) { (col.mk.mat || []).forEach(s => out.add(s.name)); lay(col.mk.lay); } }
+  for (const n of encPersonal()) out.delete(n);
+  return out;
+}
+/* Alles, was zu einer Schülerarbeit gehört, wird immer verschlüsselt – auch wenn es zugleich als Material dient. */
+function encPersonal() {
+  const out = new Set();
+  for (const c of S.classes) for (const t of c.tabs || []) if (t.cells) scanNames(t, () => true).forEach(n => out.add(n));
+  return out;
+}
+async function encSeal(name, buf) {
+  const id = encId(), idb = new TextEncoder().encode(id), iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(name) }, await aesKey(S.scanKeys[id]), buf));
+  const out = new Uint8Array(5 + idb.length + 12 + data.length);
+  out.set([80, 66, 69, 49, idb.length]); out.set(idb, 5); out.set(iv, 5 + idb.length); out.set(data, 17 + idb.length);
+  return out;
+}
+async function encOpen(name, b) {
+  if (b.length < 34 || b[0] !== 80 || b[1] !== 66 || b[2] !== 69 || b[3] !== 49) throw new Error('Diese Seite ist beschädigt.');
+  const n = b[4], id = new TextDecoder().decode(b.subarray(5, 5 + n)), key = (S.scanKeys || {})[id];
+  if (!key) throw new Error(auth && auth.needPw ? 'Diese Seite ist verschlüsselt. Bitte zuerst das Passwort eingeben (Einstellungen, „Automatischer Abgleich“).' : 'Der Schlüssel für diese Seite fehlt auf diesem Gerät. Er kommt mit dem Abgleich, sobald ein bereits entsperrtes Gerät online war.');
+  try { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(5 + n, 17 + n), additionalData: new TextEncoder().encode(name) }, await aesKey(key), b.subarray(17 + n))); }
+  catch (e) { throw new Error('Diese Seite ließ sich nicht entschlüsseln.'); }
+}
+/* Verschlüsselt hochladen und zur Kontrolle wieder herunterladen: Erst dann darf das Original weg. */
+async function encPut(name, buf, hd) {
+  const src = new Uint8Array(buf instanceof Blob ? await buf.arrayBuffer() : buf);
+  const r = await fetch(SCAN_DIR + encodeURIComponent(name + ENC_EXT) + ':/content', { method: 'PUT', headers: { ...hd, 'Content-Type': 'application/octet-stream' }, body: await encSeal(name, src) });
+  if (!r.ok) throw await httpError(r);
+  if (!encSame(src, await encOpen(name, await grBytes(await r.json(), hd)))) throw new Error('Eine verschlüsselte Seite ist nicht vollständig angekommen.');
+}
+const encSame = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+/* Vorhandene lesbare Scans umstellen. Bricht es ab (App zu, kein Netz), geht es beim nächsten Mal an derselben Stelle weiter:
+   Jede Seite ist zu jedem Zeitpunkt lesbar oder geprüft verschlüsselt vorhanden. Jede halbe Stunde wird nachgesehen, ob ein Gerät noch Lesbares abgelegt hat. */
+let encRun = null, encChecked = 0, encInfo = { n: 0, all: 0, err: '' };
+function encMigrate() {
+  if (Date.now() - encChecked < 1800000 || encRun || !encReady() || !navigator.onLine) return encRun;
+  return encRun = (async () => {
+    try {
+      const token = await getToken(); if (!token) return;
+      const hd = { Authorization: 'Bearer ' + token }, all = [];
+      for (let url = SCAN_DIR.slice(0, -1) + ':/children?$top=200'; url;) {
+        const r = await fetch(url, { headers: hd });
+        if (r.status === 404) break;
+        if (!r.ok) throw await httpError(r);
+        const j = await r.json(); all.push(...j.value); url = j['@odata.nextLink'];
+      }
+      const have = new Map(all.map(x => [x.name, x])), plain = encPlain();
+      const todo = all.filter(x => x.file && !x.name.endsWith(ENC_EXT) && !plain.has(x.name));
+      encInfo = { n: 0, all: todo.length, err: '' }; encTell();
+      for (const it of todo) {
+        if (!encReady()) return;
+        const t = await getToken(); if (!t) return;
+        const h2 = { Authorization: 'Bearer ' + t };
+        const now = await fetch(GR_ITEMS + it.id, { headers: h2 });   // frisch: Download-Adressen laufen ab
+        if (now.status !== 404) {
+          if (!now.ok) throw await httpError(now);
+          const cur = await now.json(), src = await grBytes(cur, h2), old = have.get(it.name + ENC_EXT);
+          let done = false;
+          if (old) try { done = encSame(src, await encOpen(it.name, await grBytes(old, h2))); } catch (e) {}
+          if (!done) await encPut(it.name, src, h2);
+          const d = await fetch(GR_ITEMS + it.id, { method: 'DELETE', headers: { ...h2, 'If-Match': cur.eTag } });
+          if (!d.ok && d.status !== 404) throw await httpError(d);
+        }
+        encInfo.n++; encTell();
+      }
+      // Abgedeckte Kopien früherer Laptop-Aufträge werden nicht mehr gebraucht
+      const d = await fetch(APPROOT + DD + 'Korrektur-Seiten' + SFX, { method: 'DELETE', headers: { Authorization: 'Bearer ' + await getToken() } });
+      if (!d.ok && d.status !== 404) throw await httpError(d);
+      encChecked = Date.now(); ablageSoon(1000);
+    } catch (e) { console.error('Verschlüsseln:', e); encInfo.err = e.message; }
+    finally { encRun = null; encTell(); }
+  })();
+}
+const encTell = () => document.dispatchEvent(new Event('encrun'));
+const encText = () => !encReady() ? '' : encChecked ? 'Alle Arbeiten und Musterlösungen sind verschlüsselt.' :
+  encInfo.err ? 'Beim Verschlüsseln der Scans kam etwas dazwischen (' + encInfo.err + '). Es geht von selbst weiter, nichts ist verloren.' :
+  encInfo.all ? 'Scans werden verschlüsselt: ' + encInfo.n + ' von ' + encInfo.all + '. Die App bitte offen lassen; wird sie geschlossen, geht es beim nächsten Öffnen weiter.' : 'Scans werden geprüft …';
 /* Scannen: überall die Kamera als Symbol, daneben das Bild-Symbol zum Ablegen einer Datei (Wunsch der Lehrkraft, 16.12.2026) */
 function scanBtn(onclick) { return iconBtn('camera', 'Scannen', onclick); }
 async function scanDialog(cls, tab, st, col, onChange) {
@@ -4151,7 +4311,8 @@ async function scanDialog(cls, tab, st, col, onChange) {
       img.onload = () => { note.remove(); scanDraw(cv, img, deg()); };
       img.onerror = () => { note.textContent = 'Das Bild konnte nicht geladen werden.'; };
       scanUrl(p.name).then(u => {
-        if (u.local) { urls.push(u.url); state.textContent = ' · wartet auf OneDrive'; }
+        if (u.local || u.enc) urls.push(u.url);
+        if (u.local) state.textContent = ' · wartet auf OneDrive';
         img.src = u.url;
       }).catch(e => { note.textContent = e.message; });
       return fig;
@@ -5543,6 +5704,7 @@ async function scanBlobUrl(name) {
   const buf = await scanStore('readonly', s => s.get(name)).catch(() => null);
   if (buf) return URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' }));
   const u = await scanUrl(name);
+  if (u.enc) return u.url;
   const r = await fetch(u.url);
   if (!r.ok) throw new Error('Die Seite konnte nicht geladen werden.');
   return URL.createObjectURL(await r.blob());
@@ -5603,6 +5765,11 @@ const EXAM_SCHEMA = {
    für die KI schwarz gefüllt werden; der Scan selbst bleibt lesbar. „col.hide“ gilt für alle Arbeiten einer
    Leistung, die Zelle „<Leistung>:hide“ ersetzt es bei einem einzelnen Schüler. { pg: Seite ab 0, x, y, w, h } */
 function maskOf(tab, sid, col) { const c = getCell(tab, sid, col.id + ':hide'); return (c && c.v) || col.hide || []; }
+const maskBig = r => r.w >= 0.08 && r.h >= 0.012;   // kleinere Rahmen können keinen Namen verdecken
+/* Letzte Sperre vor jedem Senden, egal auf welchem Weg: Arbeit ohne Rahmen über dem Namen geht nicht hinaus. */
+function maskMust(tab, st, col, pages) {
+  if (!maskOf(tab, st.id, col).some(r => r.pg >= 0 && r.pg < pages.length && maskBig(r))) throw new Error('Bei „' + st.name + '“ ist der Name nicht abgedeckt. Ohne Rahmen wird nichts gesendet.');
+}
 function maskPaint(cv, rects) {
   const ctx = cv.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000';
   rects.forEach(r => ctx.fillRect(Math.floor(r.x * cv.width), Math.floor(r.y * cv.height), Math.ceil(r.w * cv.width), Math.ceil(r.h * cv.height)));
@@ -5703,15 +5870,17 @@ async function maskDialog(cls, tab, col, studs) {
   // Kontrolle: je Arbeit der Streifen rund um die Rahmen, genau so abgedeckt wie in der Kopie für die KI
   const strips = () => {
     grid.replaceChildren(...items.map((x, i) => {
-      const R = rectsOf(x), pgs = [...new Set(R.map(r => r.pg))].filter(p => p < x.pages.length).sort((a, b) => a - b), bad = !pgs.length;
+      const R = rectsOf(x), bad = !R.some(r => r.pg < x.pages.length && maskBig(r));
+      const pgs = bad ? [] : [...new Set([0, ...R.map(r => r.pg)])].filter(p => p < x.pages.length).sort((a, b) => a - b);   // Seite 1 immer zeigen, dort steht meist der Name
       return h('button', { type: 'button', class: 'maskitem' + (bad ? ' bad' : ''), onclick: () => { go(i, pgs[0] || 0); wrap.scrollIntoView({ block: 'center' }); } },
-        h('span', {}, x.s.name + (bad ? ' – nichts verdeckt' : '')),
+        h('span', {}, x.s.name + (bad ? (R.length ? ' – Rahmen zu klein' : ' – nichts verdeckt') : '')),
         (bad ? [0] : pgs).map(p => {
           const src = small.get(x.pages[p].name), cv = h('canvas', {});
           if (!src) { need(x, p); cv.width = 500; cv.height = 70; return cv; }
           const rs = R.filter(r => r.pg === p), full = document.createElement('canvas');
           full.width = src.width; full.height = src.height; full.getContext('2d').drawImage(src, 0, 0); maskPaint(full, rs);
-          const y0 = bad ? 0 : Math.max(0, Math.min(...rs.map(r => r.y)) - 0.03), y1 = bad ? 0.14 : Math.min(1, Math.max(...rs.map(r => r.y + r.h)) + 0.03);
+          // Immer der ganze obere Teil der Seite: Steht der Name neben dem Rahmen, fällt es hier auf
+          const y0 = 0, y1 = bad ? 0.14 : Math.min(1, Math.max(0.3, ...rs.map(r => r.y + r.h + 0.03)));
           cv.width = src.width; cv.height = Math.max(20, Math.round((y1 - y0) * src.height));
           cv.getContext('2d').drawImage(full, 0, -Math.round(y0 * src.height));
           return cv;
@@ -5736,11 +5905,15 @@ async function maskDialog(cls, tab, col, studs) {
   const body = h('div', {}, hint, h('div', { class: 'exrow' }, h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Vorige Seite', onclick: () => step(-1) }, '‹'), where,
       h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Nächste Seite', onclick: () => step(1) }, '›')),
     wrap, msg, h('div', { class: 'exrow maskopts' }, h('span', {}, 'Rahmen gilt für'), h('div', { class: 'seg' }, segAll, segOne), bPart),
-    h('h3', { class: 'sec low' }, 'So sieht es Korrifix'), grid);
+    h('h3', { class: 'sec low' }, 'So sieht es Korrifix'), h('p', { class: 'hint' }, 'Bitte jede Arbeit kurz ansehen: Der Name muss schwarz sein. Ob der Rahmen richtig sitzt, kann das Pultbuch nicht erkennen.'), grid);
   const p = dlg('Namen abdecken', body, [{ label: 'Abbrechen', value: null }, { label: 'Weiter zu Korrifix', primary: true, fn: async () => {
-    const open = items.filter(x => !rectsOf(x).some(r => r.pg < x.pages.length));
-    if (open.length && !confirm((open.length === items.length ? 'Es ist noch kein Name abgedeckt.' : 'Bei ' + open.length + ' Arbeiten ist nichts abgedeckt.') + ' Trotzdem an Korrifix senden?')) return KEEP;
-    return 'ok';
+    const open = items.filter(x => !rectsOf(x).some(r => r.pg < x.pages.length && maskBig(r)));
+    if (!open.length) return 'ok';
+    // Ohne abgedeckten Namen wird nichts gesendet (Wunsch der Lehrkraft, 23.12.2026)
+    alert((open.length === items.length ? 'Es ist noch kein Name abgedeckt.' : open.length === 1 ? 'Bei „' + open[0].s.name + '“ ist noch nichts abgedeckt.' : 'Bei ' + open.length + ' Arbeiten ist noch nichts abgedeckt.') +
+      ' Bitte zuerst einen ausreichend großen Rahmen über den Namen ziehen. Ohne Rahmen geht nichts an Korrifix.');
+    go(items.indexOf(open[0]), 0); wrap.scrollIntoView({ block: 'center' });
+    return KEEP;
   } }]);
   const dl = body.closest('dialog'); if (dl) dl.classList.add('maskdlg');
   load(); strips();
@@ -5846,6 +6019,7 @@ async function examAskKI(cls, tab, st, col, pages, key) {
   return examKIResult(col, pages, await examCall(EXAM_SYSTEM, EXAM_SCHEMA, content, key), cvs);
 }
 async function examKIContent(cls, tab, st, col, pages) {
+  maskMust(tab, st, col, pages);
   const ex = col.exam, kz = 'S' + (cls.students.indexOf(st) + 1), sol = ex.sol || [], LVs = examLevels(ex);
   const content = [{ type: 'text', text: 'Arbeit von ' + kz + ' – ' + tab.name + ', ' + col.name + '\n\nAufgabenstellung und Hinweise:\n' + (ex.text || '(keine)') +
     (LVs ? '\n\nDifferenzierte Arbeit mit den Stufen ' + LVs.map((l, i) => i + ' = „' + l.name + '“').join(', ') + ' (von leicht nach schwer).' : '') +
@@ -6373,6 +6547,12 @@ async function examFlow(cls, tab, st, col, onChange) {
   for (;;) {
     const r = await examDialog(cls, tab, cur, col);
     if (onChange) onChange();
+    if (r === 'ok') {   // geprüft: gleich zur nächsten Arbeit, die noch nicht geprüft ist
+      const all = cls.students, i0 = all.findIndex(s => s.id === cur.id);
+      const n = all.slice(i0 + 1).concat(all.slice(0, i0)).find(s => examPending(cls, tab, col).includes(s) && !examChecked(tab, s.id, col));
+      if (!n) break;
+      cur = n; continue;
+    }
     if (r !== 'prev' && r !== 'next') break;
     const list = rowView.solo ? cls.students : shownStudents(cls);
     const nx = list[list.findIndex(s => s.id === cur.id) + (r === 'next' ? 1 : -1)];
@@ -6527,7 +6707,19 @@ function examDialog(cls, tab, st, col) {
     if (k.g && !(d.g || '').trim()) { d.g = k.g; fb.value = k.g; }
     (k.r || []).forEach(e => { if (!d.r.some(x => x.id === e.id) && !d.rx.includes(e.id)) d.r.push(examCopy(e)); });
     if (!d.m.length && (k.m || []).length) d.m = examCopy(k.m);
-    store(); drawTasks(); drawSpell(); drawMarks(); refresh();
+    store(); setCell(tab, st.id, col.id + ':ok', examSeal(tab, st.id, col, k)); save(); drawKi(); drawTasks(); drawSpell(); drawMarks(); refresh();
+  };
+  // „Geprüft“: Die Lehrkraft hat diese Arbeit angesehen. Erst dann nimmt „Geprüfte übernehmen“ sie mit.
+  const okBtn = () => {
+    if (!k) return null;
+    const on = examChecked(tab, st.id, col);
+    return h('button', { type: 'button', class: on ? 'on' : 'primary', 'aria-pressed': String(on), title: on ? 'Bestätigung zurücknehmen' : 'Angesehen und in Ordnung – weiter zur nächsten ungeprüften Arbeit',
+      onclick: e => {
+        const form = e.target.closest('form');
+        setCell(tab, st.id, col.id + ':ok', on ? null : examSeal(tab, st.id, col, k)); save();
+        if (on) { drawKi(); return; }
+        const b = form && form.querySelectorAll('.dlg-actions button')[2]; if (b) b.click(); else drawKi();
+      } }, on ? '✓ Geprüft' : 'Geprüft');
   };
   const kiBox = h('div', { class: 'exkibar' });
   const drawKi = () => {
@@ -6535,7 +6727,7 @@ function examDialog(cls, tab, st, col) {
     kiBox.replaceChildren(...[
       pages.length && key ? h('button', { type: 'button', onclick: runKi }, '✦ Korrifix prüfen lassen') : null,
       k ? h('button', { type: 'button', onclick: takeAll }, 'Alle Vorschläge übernehmen') : null,
-      kiMsg].filter(Boolean));
+      okBtn(), kiMsg].filter(Boolean));
     if (!pages.length) kiMsg.textContent = col.scan && kiFree() ? 'Noch kein Scan – Korrifix braucht die Seiten.' : '';
     else if (k && !kiMsg.dataset.busy) kiMsg.textContent = 'Vorschlag ' + (k.von ? 'von Korrifix ' : '') + 'vom ' + fmtTs(k.at) + (k.g ? ' · Rückmeldung: ' + k.g : '');
   };
@@ -7028,7 +7220,7 @@ function examDialog(cls, tab, st, col) {
     }).filter(Boolean),
     pageCv: canvases.slice(0, pages.length), busy: () => !!placing,
   });
-  const pr = dlg('Korrektur – ' + st.name, content, [{ label: 'Schließen', value: null }, { label: '‹ Voriger', value: 'prev' }, { label: 'Nächster ›', value: 'next' }]);
+  const pr = dlg('Korrektur – ' + st.name, content, [{ label: 'Schließen', value: null }, { label: '‹ Voriger', value: 'prev' }, { label: 'Nächster ›', value: 'next' }, { label: 'Geprüft', value: 'ok' }]);
   const dl = content.closest('dialog');
   if (dl) dl.classList.add('examdlg');
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
@@ -7311,12 +7503,36 @@ function examPending(cls, tab, col) {
     return !(d.p && Object.keys(d.p).length) || !getCell(tab, st.id, col.id) || ((k.m || []).length && !(d.m || []).length);
   });
 }
-/* Alle offenen Vorschläge übernehmen: Punkte, Stellen, Haken/f, Rechtschreibung, Rückmeldung und die
+/* Jede Arbeit einzeln prüfen (Wunsch der Lehrkraft, 23.12.2026): Gemeinsam übernehmen lassen sich nur Vorschläge,
+   die im Korrekturfenster mit „Geprüft“ bestätigt sind. Die Zelle „<Leistung>:ok“ merkt sich, welcher Vorschlag das war;
+   ein neuer oder nachträglich geänderter Vorschlag muss wieder angesehen werden, ebenso eine Arbeit mit neuen oder gelöschten Seiten. Hart, mittel, weich ändert daran nichts,
+   weil im Fenster alle drei Werte stehen. */
+const examSeal = (tab, sid, col, k) => abHash(JSON.stringify([k.at || '', k.l || k.p || {}, k.m && k.m.length || 0, k.g || '', (k.r || []).map(e => [e.f, e.c]), scanPages(tab, sid, col.id).map(p => p.name)]));
+function examChecked(tab, sid, col) {
+  const k = (getCell(tab, sid, col.id + ':k') || {}).v, c = getCell(tab, sid, col.id + ':ok');
+  return !!k && !!c && c.v === examSeal(tab, sid, col, k);
+}
+const examReady = (cls, tab, col) => examPending(cls, tab, col).filter(st => examChecked(tab, st.id, col));
+/* Zeilen „Punkte und Noten übernehmen“ in den Fenstern „Korrektur“. */
+function acceptRows(cls, tab, redraw) {
+  const l = tab && relook(cls.id, tab.id), C = l ? l.cls : cls, T = l ? l.tab : tab;
+  const list = T ? T.columns.filter(c => c.exam && examPending(C, T, c).length) : [];
+  if (!list.length) return [h('p', { class: 'hint' }, 'Keine offenen Vorschläge.')];
+  return list.map(col => {
+    const open = examPending(C, T, col), ready = open.filter(st => examChecked(T, st.id, col)).length, rest = open.filter(st => !examChecked(T, st.id, col));
+    return h('div', { class: 'inboxrow', style: 'padding:8px 0' }, h('div', {}, h('b', {}, col.name), h('br'),
+      h('span', { class: 'hint' }, ready + ' von ' + open.length + ' offenen Vorschlägen geprüft.' + (rest.length ? ' Übernehmen geht erst, wenn du die Arbeit angesehen und mit „Geprüft“ bestätigt hast.' : ''))),
+      h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px' },
+      rest.length ? h('button', { type: 'button', class: ready ? '' : 'primary', onclick: async () => { await examFlow(C, T, rest[0], col); redraw(); } }, 'Arbeiten prüfen (' + rest.length + ')') : null,
+      ready ? h('button', { type: 'button', class: 'primary', onclick: () => { examAcceptAll(C, T, col); redraw(); } }, rest.length ? 'Geprüfte übernehmen (' + ready + ')' : 'Alle übernehmen') : null));
+  });
+}
+/* Alle geprüften Vorschläge übernehmen: Punkte, Stellen, Haken/f, Rechtschreibung, Rückmeldung und die
    Note nach Notenschlüssel. Was die Lehrkraft schon selbst eingetragen hat, bleibt unverändert. Rückgängig möglich. */
 function examAcceptAll(cls, tab, col) {
   const before = [];
   let ns = 0, ng = 0, open = 0;
-  for (const st of examPending(cls, tab, col)) {
+  for (const st of examReady(cls, tab, col)) {
     const k = getCell(tab, st.id, col.id + ':k').v, pc = getCell(tab, st.id, col.id + ':p'), cg = getCell(tab, st.id, col.id);
     before.push({ sid: st.id, p: pc ? examCopy(pc.v) : null, g: cg ? cg.v : null });
     const d = examData(tab, st.id, col);
@@ -8466,6 +8682,8 @@ const ORDERS = APPROOT + DD + ('Korrektur-Auftraege' + SFX) + '/';
 async function orderCorrection(cls, tab, col, progress) {
   const studs = cls.students.map((s, i) => ({ s, kz: 'S' + (i + 1), pages: scanPages(tab, s.id, col.id) })).filter(x => x.pages.length);
   if (!studs.length) throw new Error('Noch keine Arbeit gescannt.');
+  if (encMust()) throw new Error(ENC_LAPTOP);
+  studs.forEach(x => maskMust(tab, x.s, col, x.pages));
   const names = new Set(studs.flatMap(x => x.pages.map(p => p.name)).concat(((col.exam && col.exam.sol) || []).map(s => s.name)));
   for (let i = 0; i < 5; i++) {   // erst alle Seiten in die OneDrive bringen
     const wait = (await scanStore('readonly', s => s.getAllKeys())).filter(n => names.has(n));
@@ -8635,15 +8853,7 @@ async function kiBatch(cls, tab) {
       return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'), st), btn);
     }) : h('p', { class: 'hint' }, 'In diesem Fach hat noch keine Leistung „Scans ablegen“.'));
   const acceptBox = h('div', {});
-  const drawAccept = () => {
-    const list = tab ? tab.columns.filter(c => c.exam && examPending(cls, tab, c).length) : [];
-    acceptBox.replaceChildren(...(list.length ? list.map(col => {
-      const n = examPending(cls, tab, col).length;
-      return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'),
-        h('span', { class: 'hint' }, n + ' Vorschläge offen. Gelb markierte Schüler bitte danach einzeln ansehen.')),
-        h('button', { type: 'button', class: 'primary', onclick: () => { examAcceptAll(cls, tab, col); drawAccept(); } }, 'Alle übernehmen'));
-    }) : [h('p', { class: 'hint' }, 'Keine offenen Vorschläge.')]));
-  };
+  const drawAccept = () => acceptBox.replaceChildren(...acceptRows(cls, tab, () => drawAccept()));
   drawAccept();
   const rate = rateBox(cls, tab);
   const upd = () => { shows.forEach(f => f()); drawAccept(); rate.upd(); };
@@ -8676,15 +8886,7 @@ async function fetchCorrections(cls, tab) {
   }) : h('p', { class: 'hint' }, 'In diesem Fach hat noch keine Leistung „Scans ablegen“.'));
   // Unten: geholte Vorschläge einer Leistung auf einmal übernehmen (Punkte und Noten).
   const acceptBox = h('div', {});
-  const drawAccept = () => {
-    const list = tab ? tab.columns.filter(c => c.exam && examPending(cls, tab, c).length) : [];
-    acceptBox.replaceChildren(...(list.length ? list.map(col => {
-      const n = examPending(cls, tab, col).length;
-      return h('div', { class: 'exrow inboxrow' }, h('span', { class: 'grow' }, h('b', {}, col.name), h('br'),
-        h('span', { class: 'hint' }, n + ' Vorschläge offen. Gelb markierte Schüler bitte danach einzeln ansehen.')),
-        h('button', { type: 'button', class: 'primary', onclick: () => { examAcceptAll(cls, tab, col); drawAccept(); } }, 'Alle übernehmen'));
-    }) : [h('p', { class: 'hint' }, 'Keine offenen Vorschläge.')]));
-  };
+  const drawAccept = () => acceptBox.replaceChildren(...acceptRows(cls, tab, () => drawAccept()));
   drawAccept();
   const rate = rateBox(cls, tab);
   // Nur Testseite: Vergleichslauf. Korrifix prüft alle gescannten Arbeiten einer Leistung noch einmal und legt das Ergebnis
@@ -8855,6 +9057,7 @@ async function fetchCorrections(cls, tab) {
     const WAY_KEY = 'notenbuch.korweg' + ENV;
     let pick = 'laptop'; try { pick = localStorage.getItem(WAY_KEY) || 'laptop'; } catch (e) {}
     if (!['batch', 'direkt', 'laptop'].includes(pick)) pick = 'laptop';
+    if (encMust() && pick === 'laptop') pick = 'batch';
     const dollar = v => 'ca. ' + v.toFixed(2).replace('.', ',') + ' $';
     const apply = () => {
       laptopSec.hidden = pick !== 'laptop'; accessBox.hidden = pick === 'laptop'; batchSec.hidden = pick !== 'batch'; directSec.hidden = pick !== 'direkt';
@@ -8864,7 +9067,7 @@ async function fetchCorrections(cls, tab) {
       const opts = [
         { v: 'batch', t: 'Sammelauftrag', d: (n ? dollar(0.16 * n) + ' für ' + n + ' Arbeiten' : 'ca. 0,16 $ je Arbeit') + ' · meist nach etwa 1 Stunde fertig (bis 24 Stunden) · das Pultbuch darf zu' },
         { v: 'direkt', t: 'Direkt', d: (n ? dollar(0.32 * n) + ' für ' + n + ' Arbeiten' : 'ca. 0,32 $ je Arbeit') + ' · ca. ' + (n ? Math.max(1, Math.ceil(n / 4)) + ' Min' : '1 Min je Arbeit, vier gleichzeitig') + ' · das Fenster muss offen bleiben' },
-        { v: 'laptop', t: 'Laptop', d: 'kein Preis je Arbeit (läuft über das Abo) · der Laptop muss an sein' }];
+        { v: 'laptop', t: 'Laptop', d: 'kein Preis je Arbeit (läuft über das Abo) · der Laptop muss an sein' }].filter(o => o.v !== 'laptop' || !encMust());
       pickBox.replaceChildren(h('h3', { class: 'sec' }, 'Wie soll korrigiert werden?'),
         ...opts.map(o => {
           const r = h('input', { type: 'radio', name: 'korweg', value: o.v, checked: pick === o.v });
@@ -9013,13 +9216,14 @@ const aesKey = key => crypto.subtle.importKey('raw', fromB64(key), 'AES-GCM', fa
 async function encryptText(text) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(auth.key), new TextEncoder().encode(text));
-  return { enc: 1, salt: auth.salt, iv: toB64(iv), data: toB64(data) };
+  // „data2“ statt „data“: Fassungen vor dem 23.12.2026 kennen die Schlüssel der Scans nicht und würden sie beim Speichern verlieren. So können sie die Datei nicht öffnen; überschreiben ginge dort nur noch über „Passwort vergessen“.
+  return { enc: 2, salt: auth.salt, iv: toB64(iv), data2: toB64(data) };
 }
 async function decryptRaw(raw, key) {
-  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(raw.iv) }, await aesKey(key), fromB64(raw.data));
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(raw.iv) }, await aesKey(key), fromB64(raw.data2 || raw.data));
   return JSON.parse(new TextDecoder().decode(plain));
 }
-/* Passwort auf einem weiteren Gerät eingeben. Liefert false, wenn es nicht passt. */
+/* Passwort auf einem weiteren Gerät eingeben. Liefert false, wenn es nicht passt, und 'neu', wenn in der OneDrive nichts Verschlüsseltes liegt. */
 async function unlock(pw) {
   const token = await getToken();
   if (!token) throw new Error('Bitte zuerst erneut bei Microsoft anmelden.');
@@ -9029,21 +9233,26 @@ async function unlock(pw) {
     const key = await deriveKey(pw, raw.salt);
     try { await decryptRaw(raw, key); } catch (e) { return false; }
     auth.key = key; auth.salt = raw.salt;
-  }
+  } else if (encId()) return 'neu';
   delete auth.needPw; auth.dirty = true; saveAuth();
   return true;
 }
-/* Passwort neu festlegen. mergeFirst: vorher den Stand aus der OneDrive einarbeiten. */
-async function setPassword(pw, mergeFirst) {
+/* Passwort neu festlegen. mergeFirst: vorher den Stand aus der OneDrive einarbeiten. force: Passwort vergessen, die nicht
+   lesbare Datei in der OneDrive ersetzen. Beim Wechsel bleibt der alte Schlüssel, bis die Datei mit dem neuen geschrieben ist –
+   so gehen Einträge nicht verloren, die ein anderes Gerät inzwischen gespeichert hat. */
+async function setPassword(pw, mergeFirst, force) {
   if (mergeFirst) {
     await sync(true);
     if (syncState !== 'ok') throw new Error(syncMsg || 'Der Abgleich ist gerade nicht möglich.');
   }
-  auth.salt = toB64(crypto.getRandomValues(new Uint8Array(16)));
-  auth.key = await deriveKey(pw, auth.salt);
-  delete auth.needPw; auth.overwrite = true; auth.dirty = true; saveAuth();
+  const salt = toB64(crypto.getRandomValues(new Uint8Array(16))), key = await deriveKey(pw, salt);
+  if (auth.key) auth.prev = [...(auth.prev || []), { key: auth.key, salt: auth.salt }].slice(-5);
+  auth.salt = salt; auth.key = key;
+  delete auth.needPw; if (force) auth.overwrite = true; auth.dirty = true; saveAuth();
+  for (let i = 0; syncing && i < 40; i++) await new Promise(r => setTimeout(r, 250));
   await sync(true);
-  if (syncState !== 'ok') throw new Error(syncMsg || 'Der Abgleich ist gerade nicht möglich.');
+  // Ab hier gilt das neue Passwort, auch wenn das Hochladen erst später klappt
+  if (syncState !== 'ok') { const e = new Error('Das neue Passwort ist festgelegt, aber noch nicht in der OneDrive angekommen (' + (syncMsg || 'keine Verbindung') + '). Das Pultbuch holt es von selbst nach. Schreib das neue Passwort jetzt auf und schließe das Fenster.'); e.pwSet = true; throw e; }
 }
 async function pwDialog(mode) {
   const p1 = h('input', { type: 'password', autocomplete: mode === 'unlock' ? 'current-password' : 'new-password' });
@@ -9051,35 +9260,50 @@ async function pwDialog(mode) {
   const msg = h('p', { class: 'hint' });
   const texts = {
     unlock: 'Die Daten in der OneDrive sind verschlüsselt. Gib das Passwort ein, das du auf dem ersten Gerät festgelegt hast.',
-    set: 'Mit dem Passwort wird die Datei in der OneDrive verschlüsselt. Auf jedem weiteren Gerät gibst du es einmal ein. Mindestens 8 Zeichen. Es wird nirgends hinterlegt und kann nicht wiederhergestellt werden.',
+    set: 'Mit dem Passwort wird die Datei in der OneDrive verschlüsselt. Auf jedem weiteren Gerät gibst du es einmal ein. Mindestens 10 Zeichen. Es wird nirgends hinterlegt und kann nicht wiederhergestellt werden.',
+    again: 'In dieser OneDrive liegt gerade keine verschlüsselte Datei. Lege fest, mit welchem Passwort das Pultbuch sie neu verschlüsselt. Mindestens 10 Zeichen.',
     reset: 'Neues Passwort festlegen. Die Datei in der OneDrive wird mit dem Stand dieses Geräts neu geschrieben. Andere Geräte fragen danach nach dem neuen Passwort und bringen ihre Einträge wieder ein.'
   };
-  const body = h('div', {}, h('p', { class: 'hint' }, texts[mode]), field('Passwort', p1), mode === 'unlock' ? null : field('Passwort wiederholen', p2), msg);
+  const first = mode === 'set' && !encMust();
+  if (first) texts.set = 'Ab jetzt liegen Namen, Noten, Bemerkungen, gescannte Arbeiten und Musterlösungen nur noch verschlüsselt in der OneDrive. Das Passwort legst du selbst fest, mindestens 10 Zeichen, am besten vier zufällige Wörter.';
+  if (mode === 'reset' && !encId()) texts.reset += ' Achtung: Dieses Gerät war noch nie entsperrt. Es kennt weder deine Einträge noch den Schlüssel der Scans. Nimm dafür besser ein Gerät, auf dem das Pultbuch noch funktioniert.';
+  const body = h('div', {}, h('p', { class: 'hint' }, texts[mode]),
+    first ? h('ul', { class: 'hint', style: 'padding-left:18px' }, [
+      'Schreib das Passwort auf und bewahre es sicher auf. Es ist nirgends hinterlegt. Vergessen lässt es sich nur auf einem Gerät ersetzen, das schon entsperrt ist.',
+      'Öffne das Pultbuch vorher auf allen Geräten einmal mit Internet, damit überall die neue Fassung läuft. Danach gibst du dort einmal das Passwort ein.',
+      'Der Laptop kann Arbeiten nicht mehr korrigieren. „Sammelauftrag“ und „Direkt“ gehen weiter. Liegen noch fertige Ergebnisse vom Laptop bereit, hole sie vorher im Fenster „Korrektur“ ab.',
+      'Im Ordner „' + AB_ROOT + '“ löscht das Pultbuch die lesbaren Kopien der Arbeiten und Musterlösungen, außerdem die abgedeckten Kopien für den Laptop. Word-Dateien bleiben.',
+      'Gelöschtes liegt noch im Papierkorb der OneDrive, bis du ihn leerst.',
+      'Lesbar bleiben Material und Layout-Vorlagen aus „Leistung erstellen“. Dort also keine Schülerarbeiten ablegen.',
+      'Ausschalten lässt sich die Verschlüsselung nicht.'].map(t => h('li', {}, t))) : null,
+    field('Passwort', p1), mode === 'unlock' ? null : field('Passwort wiederholen', p2), msg);
   const actions = [{ label: 'Abbrechen', value: null }];
   if (mode === 'unlock') actions.unshift({ label: 'Passwort vergessen', cls: 'danger left', value: 'reset' });
   actions.push({ label: mode === 'unlock' ? 'Entsperren' : 'Festlegen', primary: true, fn: async () => {
     try {
       if (mode === 'unlock') {
         msg.textContent = 'Prüfe …';
-        if (!await unlock(p1.value)) { msg.textContent = 'Das Passwort passt nicht.'; return KEEP; }
+        const ok = await unlock(p1.value);
+        if (!ok) { msg.textContent = 'Das Passwort passt nicht. Stimmt es sicher, dann öffne das Pultbuch auf diesem Gerät neu, damit die neueste Fassung läuft.'; return KEEP; }
+        if (ok === 'neu') return 'again';
         await sync(true);
       } else {
-        if (p1.value.length < 8) { msg.textContent = 'Bitte mindestens 8 Zeichen.'; return KEEP; }
+        if (p1.value.length < 10) { msg.textContent = 'Bitte mindestens 10 Zeichen.'; return KEEP; }
         if (p1.value !== p2.value) { msg.textContent = 'Die beiden Eingaben stimmen nicht überein.'; return KEEP; }
         msg.textContent = 'Verschlüssele …';
-        await setPassword(p1.value, mode === 'set');
+        await setPassword(p1.value, mode === 'set', mode === 'reset');
       }
       return true;
-    } catch (e) { msg.textContent = 'Fehler: ' + e.message; return KEEP; }
+    } catch (e) { msg.textContent = (e.pwSet ? '' : 'Fehler: ') + e.message; return KEEP; }
   } });
   const r = await dlg(mode === 'unlock' ? 'Passwort eingeben' : 'Passwort festlegen', body, actions);
-  if (r === 'reset') return pwDialog('reset');
+  if (r === 'reset' || r === 'again') return pwDialog(r);
   return r;
 }
 
 /* Nur diese Teile werden abgeglichen; Ansicht und Geräte-Einstellungen bleiben lokal. */
 function strip(s) {
-  return { version: s.version, classOrderM: s.classOrderM, classes: s.classes, deleted: s.deleted || {}, settings: { tendency: s.settings.tendency, name: s.settings.name, halfWeights: s.settings.halfWeights, fontsOff: s.settings.fontsOff, hand: s.settings.hand, schule: s.settings.schule, m: s.settings.m } };
+  return { version: s.version, classOrderM: s.classOrderM, classes: s.classes, deleted: s.deleted || {}, scanKeys: s.scanKeys, settings: { tendency: s.settings.tendency, name: s.settings.name, halfWeights: s.settings.halfWeights, fontsOff: s.settings.fontsOff, hand: s.settings.hand, schule: s.settings.schule, m: s.settings.m } };
 }
 function canon(v) {
   return JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x)
@@ -9102,19 +9326,23 @@ async function sync(force) {
     const gen = dirtyGen;
     step = 'Dateiinfo abrufen';
     const meta = await cloud.meta(token);
-    if (meta && !force && !auth.dirty && meta.eTag === auth.etag) { auth.last = nowIso(); saveAuth(); setSync('ok'); ablageSoon(); return; }
+    if (meta && !force && !auth.dirty && meta.eTag === auth.etag) { auth.last = nowIso(); saveAuth(); setSync('ok'); ablageSoon(); if (encReady()) setTimeout(encMigrate, 300); return; }
     // Fenster offen und die eigenen Änderungen sind schon oben: nicht ständig neu herunterladen.
     if (meta && !force && uiBusy() && pushedGen === dirtyGen && meta.eTag === pushedTag) { setSync('ok'); scheduleSync(4000); return; }
     step = 'Herunterladen';
-    const raw = meta && !auth.overwrite ? await cloud.download(meta, token) : null;
+    const raw = meta ? await cloud.download(meta, token) : null;
     step = 'Zusammenführen';
     let remote = null;
     if (raw && raw.enc) {
       try {
-        if (!auth.key || auth.salt !== raw.salt) throw new Error('Schlüssel fehlt');
-        remote = await decryptRaw(raw, auth.key);
-      } catch (e) { auth.needPw = true; saveAuth(); setSync('pw', PW_MSG); return; }
+        const k = auth.key && auth.salt === raw.salt ? auth.key : ((auth.prev || []).find(x => x.salt === raw.salt) || {}).key;
+        if (!k) throw new Error('Schlüssel fehlt');
+        remote = await decryptRaw(raw, k);
+      } catch (e) { if (!auth.overwrite) { auth.needPw = true; saveAuth(); setSync('pw', PW_MSG); return; } }   // „Passwort vergessen“: diesen Stand neu schreiben
     } else if (raw) remote = raw;
+    const rekey = !!auth.key && !!raw && (!raw.enc || raw.salt !== auth.salt);   // lesbar oder noch mit dem alten Passwort
+    // Früher verschlüsselt, aber kein Schlüssel da: auf keinen Fall lesbar hochladen
+    if (!auth.key && (encId() || remote && remote.scanKeys)) { auth.needPw = true; saveAuth(); setSync('pw', PW_MSG); return; }
     if (remote) remote = Object.assign(emptyState(), remote);
     if (remote) {
       // Während einer Eingabe oder eines offenen Dialogs nicht dazwischenfunken.
@@ -9122,6 +9350,7 @@ async function sync(force) {
         // Wunsch der Lehrkraft (08.12.2026): Auch bei offenem Fenster (z. B. Korrektur am iPhone) die eigenen Änderungen
         // sofort hochladen – zusammengeführt mit dem Stand der anderen Geräte. Die Anzeige hier bleibt unverändert;
         // den Stand der anderen Geräte übernimmt dieses Gerät, sobald das Fenster zu ist.
+        if (rekey) { setSync('ok'); scheduleSync(4000); return; }   // Umstellung auf den neuen Schlüssel nur im vollständigen Abgleich
         if (pushedGen !== gen) {
           const merged = mergeState(remote, S), plain = JSON.stringify(strip(merged));
           if (canon(strip(merged)) !== canon(strip(remote))) {
@@ -9140,14 +9369,19 @@ async function sync(force) {
       // Sonst arbeitet die angezeigte Tabelle auf dem alten Stand weiter und Eingaben gehen verloren.
       if (canon(strip(merged)) !== before) { const oldName = S.settings.name || ''; S = merged; saveLocal(); if ((S.settings.name || '') !== oldName) greet(); if (!force) render(); else pendingRender = true; }
     }
-    if (!remote || (auth.key && !raw.enc) || canon(strip(S)) !== canon(strip(remote))) {
+    if (auth.key && !encId()) { S.scanKeys = { [uid()]: toB64(crypto.getRandomValues(new Uint8Array(32))) }; saveLocal(); }
+    const keyId = encId();
+    if (!remote || rekey || canon(strip(S)) !== canon(strip(remote))) {
       const plain = JSON.stringify(strip(S));
       step = 'Hochladen';
-      auth.etag = (await cloud.upload(token, auth.key ? JSON.stringify(await encryptText(plain)) : plain)).eTag;
-      delete auth.overwrite;
+      const text = auth.key ? JSON.stringify(await encryptText(plain)) : plain;
+      auth.etag = (auth.key && raw && !raw.enc ? await cloud.replace(token, text, meta) : await cloud.upload(token, text)).eTag;
+      delete auth.overwrite; delete auth.prev;
     } else auth.etag = meta.eTag;
+    if (auth.key) auth.scanOk = keyId;   // der Schlüssel der Scans liegt jetzt sicher in der OneDrive
     if (dirtyGen === gen) auth.dirty = false; else scheduleSync(2500);
     auth.last = nowIso(); saveAuth(); setSync('ok'); ablageSoon();
+    setTimeout(() => { scanSync(); encMigrate(); }, 300);
   } catch (e) {
     console.error(e);
     if (!navigator.onLine) setSync('offline', 'Keine Verbindung – der Abgleich folgt automatisch.');
@@ -9183,7 +9417,8 @@ async function examOpenFresh(cls, tab, st, col) {
    <Name>/Seite n.jpg. Alles sind Kopien; die Bilder kopiert OneDrive selbst (kein Herunterladen aufs Gerät).
    Was schon abgelegt ist, steht in „ablage<SFX>.json“ im App-Ordner, damit alle Geräte denselben Stand kennen.
    Umbenannte Klassen/Leistungen ziehen um, gelöschte Seiten und Leistungen verschwinden auch hier.
-   Eigene Dateien der Lehrkraft in diesen Ordnern bleiben unberührt. */
+   Eigene Dateien der Lehrkraft in diesen Ordnern bleiben unberührt.
+   Bei eingeschalteter Verschlüsselung liegen hier nur noch die Word-Dateien, keine Scans (und damit keine Schülernamen). */
 const AB_ROOT = 'Klausuren' + SFX, AB_STATE = DD + 'ablage' + SFX + '.json';
 const AB_AP = 'https://graph.microsoft.com/v1.0/me/drive/special/approot', AB_ITEMS = 'https://graph.microsoft.com/v1.0/me/drive/items/';
 const abUrl = p => AB_AP + ':/' + p.split('/').map(encodeURIComponent).join('/');
@@ -9203,10 +9438,10 @@ function ablagePlan() {
       for (const col of tab.columns) {
         const files = {}, ex = col.exam;
         if (ex && (ex.tasks || []).length) files['Erwartungshorizont.docx'] = { kind: 'eh', src: 'eh-' + abHash(JSON.stringify([cls.name, tab.name, col.name, ex.text, ex.tasks, ex.key, ex.tend, ex.diff])) };
-        ((ex && ex.sol) || []).forEach((s, i) => { files['Musterlösung/Seite ' + (i + 1) + '.jpg'] = { kind: 'scan', src: s.name }; });
+        (!encMust() && ex && ex.sol || []).forEach((s, i) => { files['Musterlösung/Seite ' + (i + 1) + '.jpg'] = { kind: 'scan', src: s.name }; });
         const usedS = new Set(['musterlösung']);
         for (const st of cls.students || []) {
-          const pages = scanPages(tab, st.id, col.id);
+          const pages = encMust() ? [] : scanPages(tab, st.id, col.id);
           if (!pages.length) continue;
           const dir = abUniq(usedS, abSafe(st.name));
           pages.forEach((p, i) => { files[dir + '/Seite ' + (i + 1) + '.jpg'] = { kind: 'scan', src: p.name }; });
@@ -9307,6 +9542,7 @@ async function ablageRun() {
       up(st.base); await tidy();
       delete state.cols[id];
     }
+    if (encReady() && !auth.abClean) { await del(AB_STATE); auth.abClean = true; saveAuth(); }   // frühere Fassungen dieser Datei nennen Schülernamen
     await abSave(hd, state);
     if (complete) abDone = sig; else ablageSoon(300000);
   } catch (e) { console.error('Ablage:', e); ablageSoon(300000); }
@@ -9376,7 +9612,7 @@ function ablageInfo() {
     if (it.webUrl) { url = it.webUrl; link.hidden = false; }
   })().catch(() => {});
   return h('div', { class: 'ablageinfo' },
-    h('p', {}, 'Deine Klausuren findest du in OneDrive unter ', where, ': Klasse › Fach › Leistung, darin Überprüfung, Erwartungshorizont, Musterlösung und die Scans je Schüler.'),
+    h('p', {}, 'Deine Klausuren findest du in OneDrive unter ', where, ': Klasse › Fach › Leistung, darin ' + (encMust() ? 'Überprüfung und Erwartungshorizont. Scans und Musterlösungen siehst du nur noch im Pultbuch, weil die Daten verschlüsselt sind.' : 'Überprüfung, Erwartungshorizont, Musterlösung und die Scans je Schüler.')),
     h('p', {}, 'Der Ordner wird automatisch ergänzt. Es sind Kopien: Was du dort änderst, wirkt nicht zurück ins Pultbuch.'),
     DD ? h('p', { class: 'hint' }, 'Daneben liegt ', h('b', {}, DD.slice(0, -1)), '. Den braucht das Pultbuch selbst, bitte dort nichts ändern.')
       : h('p', { class: 'hint' }, 'Die übrigen Ordner und Dateien braucht das Pultbuch selbst, bitte dort nichts ändern.'),
@@ -9396,9 +9632,10 @@ async function syncDialog() {
     else if (syncState === 'error') info.textContent = 'Fehler beim Abgleich: ' + syncMsg;
     else if (syncState === 'offline') info.textContent = 'Keine Verbindung. Der Abgleich folgt automatisch, sobald das Gerät wieder online ist.';
     else info.textContent = (auth.last ? 'Angemeldet. Letzter Abgleich: ' + fmtTs(auth.last, true) : 'Angemeldet. Noch kein Abgleich.') +
-      (auth.key ? ' Verschlüsselung: aktiv.' : ' Verschlüsselung: aus.');
+      (auth.key ? ' Verschlüsselung: an. ' + encText() : ' Verschlüsselung: aus.');
   };
   describe();
+  document.addEventListener('encrun', describe);
   const body = h('div', {},
     h('p', { class: 'hint' }, 'Das Pultbuch gleicht deine Daten auf allen angemeldeten Geräten automatisch ab.'),
     auth ? ablageInfo() : h('p', { class: 'hint' }, 'Es legt alles in einem eigenen Ordner deiner OneDrive ab (Apps › Notenbuch) und hat auf andere Dateien keinen Zugriff.'),
@@ -9411,14 +9648,16 @@ async function syncDialog() {
   } else if (auth.needPw) {
     actions.push({ label: 'Passwort eingeben', primary: true, button: true, value: 'unlock' });
   } else {
-    // Verschlüsselung ist vorbereitet, aber noch nicht freigeschaltet (erst muss der Abgleich stabil laufen).
+    // Einschalten zuerst nur auf der Testseite (Ja der Lehrkraft vom 23.12.2026)
     if (auth.key) actions.push({ label: 'Passwort ändern', value: 'set' });
+    else if (IS_TEST) actions.push({ label: 'Daten verschlüsseln', value: 'set' });
     actions.push({ label: 'Jetzt abgleichen', fn: async () => { await sync(true); describe(); return KEEP; } });
   }
   if (auth) actions.unshift({ label: 'Abmelden', cls: 'danger left', value: 'logout' });
   actions.push({ label: 'Sicherung', value: 'backup', modalOnly: true });
   actions.push({ label: 'Schließen', primary: !actions.some(a => a.primary), value: null });
   const r = await dlg('Automatischer Abgleich', body, actions);
+  document.removeEventListener('encrun', describe);
   if (r === 'logout') { auth = null; saveAuth(); kiForget(); clearTimeout(syncTimer); setSync('off'); }
   if (r === 'backup') backupDialog();
   if (r === 'unlock' || r === 'set') { await pwDialog(r); return syncDialog(); }
