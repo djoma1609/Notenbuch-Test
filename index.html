@@ -5297,7 +5297,11 @@ function examStamp(cv, ex, d, pageKey, grade) {
     const task = e.a && ex.tasks.find(t => t.id === e.a);
     if (auto && cell && LV0 && task && cell[1] - cell[0] < W * 0.6) {
       const lv = (d.lv || {})[e.a] == null ? LV0.length - 1 : d.lv[e.a], left = (cell[0] + cell[1]) / 2 < W / 2;
-      if (left !== (lv === 0)) {
+      // Hat der Schüler an dieser Stelle selbst geschrieben, gehört das Zeichen zu dieser Schrift und bleibt dort.
+      const wrote = c => { const cx = (c[0] + c[1]) / 2, hw = (c[1] - c[0]) * 0.35; let last = 1e9;
+        for (let yy = y + s * 0.4; yy > y - s * 2.2; yy--) if (last - yy > 6 && map.share(cx - 60, yy, cx + 60, yy + 2) > 0.7) { last = yy; if (map.share(cx - hw, yy - H * 0.016, cx + hw, yy - 5) > 0.02) return true; }
+        return false; };
+      if (left !== (lv === 0) && !(map && wrote(cell))) {
         const ox = px + (lv === 0 ? -1 : 1) * (cell[1] - cell[0]), other = tableCell(map, ox, y - s * 0.3, s) || tableCell(map, ox, y - s * 1.5, s);
         if (other) {
           px = other[0] + (px - cell[0]); cell = other;   // gleiche Höhe, andere Spalte (nicht in die Kopfzeile)
@@ -5361,14 +5365,16 @@ function examStamp(cv, ex, d, pageKey, grade) {
       // Lange Texte lagen sonst auf der Schrift der Schüler oder über Tabellenlinien (Wunsch der Lehrkraft, 21.12.2026).
       if (!e.miss) {
         // Erst nach links rücken, dann etwas kleiner schreiben, dann nur das Ergebnis (Wunsch der Lehrkraft, 22.12.2026).
-        const fitIn = () => {
+        const fitIn = hi => {
           s = size * 0.95 * zz;
           if (!e.fix && ex0 + wOf(full(), s) > colEnd) ex0 = Math.max(colStart, colEnd - wOf(full(), s));
           const avail = colEnd - ex0, w = wOf(full(), s);
-          if (w > avail) s *= Math.max(snap ? (cell ? 0.6 : 0.72) : 0.8, avail / w);   // ohne feste Zeile nie winzig (Wunsch der Lehrkraft, 23.12.2026)
+          if (w > avail) s *= Math.max(snap ? (hi || (cell ? 0.6 : 0.72)) : 0.8, avail / w);   // ohne feste Zeile nie winzig (Wunsch der Lehrkraft, 23.12.2026)
           return wOf(full(), s) <= avail + 1;
         };
         if (cc && cc.includes('=') && ex0 + wOf(full(), s) > colEnd) cc = cc.slice(cc.lastIndexOf('=') + 1).trim();   // lange Rechnungen: nur das Ergebnis
+        // Reicht der Platz nicht, erst enger schreiben (2850mm<290cm), dann erst kleiner.
+        if (cc && ex0 + wOf(full(), s) > colEnd) cc = cc.replace(/\s*([<>=])\s*/g, '$1').replace(/(\d)\s+(?=(mm|cm|dm|km|kg|m|g|t)(?![a-zäöü]))/g, '$1');
         // Zu lang für eine Zeile in lesbarer Größe: in zwei Zeilen schreiben statt winzig (Wunsch der Lehrkraft, 23.12.2026).
         const wrap = () => {
           if (snap || !cc || cc2) return false;
@@ -5379,7 +5385,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
           cc2 = cc.slice(cut + 1).trim(); cc = cc.slice(0, cut + 1).trim(); ex0 = ax; return true;
         };
         if (wOf(full(), size * 0.95 * zz * 0.85) > colEnd - colStart) wrap();
-        if (!fitIn() && !(wrap() && fitIn())) { cc = ''; cc2 = ''; ex0 = ax; s = size * 0.95 * zz; }
+        if (!(fitIn(0.8) || fitIn()) && !(wrap() && fitIn())) { cc = ''; cc2 = ''; ex0 = ax; s = size * 0.95 * zz; }
       }
       label = full();
     }
@@ -5403,6 +5409,14 @@ function examStamp(cv, ex, d, pageKey, grade) {
     let spot = place();
     // Ist ringsum kein Platz frei (dichter Text bei Sachaufgaben), lieber etwas kleiner schreiben als über den Text.
     while (label && auto && spot.c > 0.09 && s > size * 0.95 * zz * (snap ? 0.66 : 0.8)) { s *= 0.85; wide = handWidth(label, s, 70 + i); spot = place(); }
+    if (cc2 && map && auto) {   // liefe die zweite Zeile unten aus dem Kasten: doch eine Zeile, so groß wie sie in die Spalte passt
+      const bx = tableBoxes(map, size * 0.95).find(b => spot.y > b[0] && spot.y < b[1] + s * 0.4);
+      if (bx && spot.y + s * 1.05 > bx[1] - 2) {
+        cc = cc + cc2; cc2 = ''; label = kind + '  ' + cc; s = size * 0.95 * zz;
+        const room = colEnd - colStart - 4, w1 = handWidth(label, s, 70 + i); if (w1 > room) s *= Math.max(0.6, room / w1);
+        wide = handWidth(label, s, 70 + i); ex0 = Math.max(colStart, Math.min(ex0, colEnd - wide)); spot = place();
+      }
+    }
     const x = spot.x; y = spot.y;
     EXAM_SHIFT.set(e, [x / cv.width - e.x, (y - y0) / cv.height, s / (size * 0.95 * (e.z || 1))]);
     boxes.push({ x, y: y - s * 0.8, w: wide, h: s });
