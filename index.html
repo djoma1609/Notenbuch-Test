@@ -5147,28 +5147,47 @@ function assignRows(map, list, s) {
     seq.forEach(r => { r.ink = map.share(r.x0, r.y - H * 0.016, r.f1 || r.x1, r.y - 3) > 0.02; });
     // Zuordnung in fester Reihenfolge; die KI liegt oft gleichmäßig eine Zeile daneben, darum wird der beste gemeinsame Versatz gesucht.
     const skipM = H * 0.2, far = grid ? H : H * 0.03;
-    let best = null;
-    for (let o = -0.03; o <= 0.0301; o += 0.003) {
-      const cost = Array.from({ length: n + 1 }, () => new Array(k + 1).fill(0)), how = Array.from({ length: n + 1 }, () => new Array(k + 1).fill(1));
-      for (let i = 0; i <= n; i++) for (let j = 0; j <= k; j++) {
-        if (!i && !j) continue;
-        let c = 1e12, w = 1;
-        if (j) { const v = cost[i][j - 1] + (seq[j - 1].ink ? H * 0.012 : H * 0.003); if (v < c) { c = v; w = 0; } }
-        if (i && cost[i - 1][j] + skipM < c) { c = cost[i - 1][j] + skipM; w = 1; }
-        if (i && j) { const dy = Math.abs(ms[i - 1].y + o * H - seq[j - 1].y), v = cost[i - 1][j - 1] + dy + (seq[j - 1].ink ? 0 : H * 0.012); if (dy <= far && v < c) { c = v; w = 2; } }
-        cost[i][j] = c; how[i][j] = w;
+    let bestO = 0;
+    const align = (mm, rr) => {
+      const n = mm.length, k = rr.length;
+      if (!n || !k) return;
+      let best = null;
+      for (let o = -0.03; o <= 0.0301; o += 0.003) {
+        const cost = Array.from({ length: n + 1 }, () => new Array(k + 1).fill(0)), how = Array.from({ length: n + 1 }, () => new Array(k + 1).fill(1));
+        for (let i = 0; i <= n; i++) for (let j = 0; j <= k; j++) {
+          if (!i && !j) continue;
+          let c = 1e12, w = 1;
+          if (j) { const v = cost[i][j - 1] + (rr[j - 1].ink ? H * 0.012 : H * 0.003); if (v < c) { c = v; w = 0; } }
+          if (i && cost[i - 1][j] + skipM < c) { c = cost[i - 1][j] + skipM; w = 1; }
+          if (i && j) { const dy = Math.abs(mm[i - 1].y + o * H - rr[j - 1].y), v = cost[i - 1][j - 1] + dy + (rr[j - 1].ink ? 0 : H * 0.012); if (dy <= far && v < c) { c = v; w = 2; } }
+          cost[i][j] = c; how[i][j] = w;
+        }
+        const total = cost[n][k] + n * 0.3 * Math.abs(o) * H;
+        if (!best || total < best.total) best = { total, how, o };
       }
-      const total = cost[n][k] + n * 0.3 * Math.abs(o) * H;
-      if (!best || total < best.total) best = { total, how, o };
+      for (let i = n, j = k; i > 0 && j > 0;) {
+        const w = best.how[i][j];
+        if (w === 0) j--; else if (w === 1) i--; else { out.set(mm[i - 1].e, { row: rr[j - 1] }); i--; j--; }
+      }
+      bestO = best.o;
+    };
+    // Teilaufgaben mit eigener Bewertung (2a bis 2f): Die Nummer legt die Zeile fest – 2c gehört in die dritte Zeile, auch wenn
+    // a und b leer sind. Haben Teilaufgaben mehrere Zeilen (3a, 3b), trennt die Zwischenüberschrift („b) Schreibe …“) die Abschnitte.
+    const gt = ms[0].gt || 1, parts = [];
+    if (two && gt > 1) {
+      if (k === gt) seq.forEach(r => parts.push([r]));
+      else if (grid) {
+        let cur = null;
+        seq.forEach((r, i) => { if (i && r.y - seq[i - 1].y < grid.dd * 1.5) cur.push(r); else parts.push(cur = [r]); });
+        if (parts.length !== gt) parts.length = 0;
+      }
     }
-    for (let i = n, j = k; i > 0 && j > 0;) {
-      const w = best.how[i][j];
-      if (w === 0) j--; else if (w === 1) i--; else { out.set(ms[i - 1].e, { row: seq[j - 1] }); i--; j--; }
-    }
+    if (parts.length) parts.forEach((rr, gi) => { const mm = ms.filter(m => m.gi === gi); if (rr.length === 1) mm.forEach(m => out.set(m.e, { row: rr[0] })); else align(mm, rr); });
+    else align(ms, seq);
     // Wurde eine Zeile nicht erkannt (überschriebene Lücke), bekommt das Zeichen die Rasterzeile auf seiner Höhe.
     if (grid) ms.forEach(m => {
       if (out.has(m.e)) return;
-      const yv = grid.a + Math.round((m.y + best.o * H - grid.a) / grid.dd) * grid.dd;
+      const yv = grid.a + Math.round((m.y + bestO * H - grid.a) / grid.dd) * grid.dd;
       if (yv < Math.min(...seq.map(r => r.y)) - 4 || yv > box[1]) return;   // nie in die Überschrift
       const col = two ? 0 : (m.px < W / 2 ? 0 : 1), same = seq.filter(r => r.col === col);
       if (!same.length || same.some(r => Math.abs(r.y - yv) < grid.dd * 0.4) || [...out.values()].some(g => g.row.col === col && g.row.cell === same[0].cell && Math.abs(g.row.y - yv) < grid.dd * 0.4)) return;
@@ -5249,7 +5268,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
     return Object.assign(best, { c });
   };
   // Vorab: in welcher Spalte und Zeile jedes Zeichen steht.
-  const spots = new Map(), LV0 = examLevels(ex);
+  const spots = new Map(), LV0 = examLevels(ex), GI = new Map(), GN = {};
+  ex.tasks.forEach(t => { const gk = String(t.name || t.id).replace(/(\d)\s*[a-z]\)?$/i, '$1'); GI.set(t.id, { gk, gi: GN[gk] || 0 }); GN[gk] = (GN[gk] || 0) + 1; });
   (hide.m ? [] : d.m || []).forEach((e, n) => {
     if (e.pg !== pageKey || isLine(e)) return;
     const W = cv.width, H = cv.height, auto = !e.fix && !e.own, s = size * 0.95 * (e.fix ? e.z || 1 : Math.max(0.75, e.z || 1));
@@ -5273,7 +5293,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
       if (c && px > c[1]) { cell = c; px = c[1] - s; break; }
     }
     const lvT = task && LV0 ? ((d.lv || {})[e.a] == null ? LV0.length - 1 : d.lv[e.a]) : null;
-    spots.set(e, { e, px, y, cell, auto, n, ti: ex.tasks.findIndex(t => t.id === e.a), gk: task ? String(task.name || task.id).replace(/(\d)\s*[a-z]\)?$/i, '$1') : null, left: lvT == null ? null : lvT === 0 });
+    spots.set(e, { e, px, y, cell, auto, n, ti: ex.tasks.findIndex(t => t.id === e.a), gk: task ? GI.get(task.id).gk : null, gi: task ? GI.get(task.id).gi : 0, gt: task ? GN[GI.get(task.id).gk] : 1, left: lvT == null ? null : lvT === 0 });
   });
   const lines = map ? assignRows(map, [...spots.values()].filter(m => !m.e.miss && !m.e.own), size * 0.95) : new Map();
   lines.forEach((g, e) => { const o = spots.get(e); if (o.auto) o.cell = g.row.cell; });
