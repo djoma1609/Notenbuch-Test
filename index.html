@@ -5298,7 +5298,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
     if (auto && cell && LV0 && task && cell[1] - cell[0] < W * 0.6) {
       const lv = (d.lv || {})[e.a] == null ? LV0.length - 1 : d.lv[e.a], left = (cell[0] + cell[1]) / 2 < W / 2;
       if (left !== (lv === 0)) {
-        const other = tableCell(map, px + (lv === 0 ? -1 : 1) * (cell[1] - cell[0]), y - s * 0.3, s);
+        const ox = px + (lv === 0 ? -1 : 1) * (cell[1] - cell[0]), other = tableCell(map, ox, y - s * 0.3, s) || tableCell(map, ox, y - s * 1.5, s);
         if (other) {
           px = other[0] + (px - cell[0]); cell = other;   // gleiche Höhe, andere Spalte (nicht in die Kopfzeile)
         }
