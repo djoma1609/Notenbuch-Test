@@ -5298,9 +5298,9 @@ function examStamp(cv, ex, d, pageKey, grade) {
     if (auto && cell && LV0 && task && cell[1] - cell[0] < W * 0.6) {
       const lv = (d.lv || {})[e.a] == null ? LV0.length - 1 : d.lv[e.a], left = (cell[0] + cell[1]) / 2 < W / 2;
       // Hat der Schüler an dieser Stelle selbst geschrieben, gehört das Zeichen zu dieser Schrift und bleibt dort.
-      const wrote = c => { const cx = (c[0] + c[1]) / 2, hw = (c[1] - c[0]) * 0.35; let last = 1e9;
-        for (let yy = y + s * 0.4; yy > y - s * 2.2; yy--) if (last - yy > 6 && map.share(cx - 60, yy, cx + 60, yy + 2) > 0.7) { last = yy; if (map.share(cx - hw, yy - H * 0.016, cx + hw, yy - 5) > 0.02) return true; }
-        return false; };
+      const wrote = c => { const cx = (c[0] + c[1]) / 2, hw = (c[1] - c[0]) * 0.35; let sum = 0, n = 0;   // Tabellenlinien (fast durchgehend dunkel) zählen nicht
+        for (let yy = y - s * 1.8; yy < y + s * 0.3; yy += 2) { const v = map.share(cx - hw, yy, cx + hw, yy + 2); if (v < 0.3) { sum += v; n++; } }
+        return n > 0 && sum / n > 0.02; };
       if (left !== (lv === 0) && !(map && wrote(cell))) {
         const ox = px + (lv === 0 ? -1 : 1) * (cell[1] - cell[0]), other = tableCell(map, ox, y - s * 0.3, s) || tableCell(map, ox, y - s * 1.5, s);
         if (other) {
