@@ -320,6 +320,7 @@ body.haskibar { padding-bottom: 130px; }
 .scanimg { overflow: auto; max-height: 75vh; }
 .scanimg img, .scanimg canvas { display: block; width: 100%; cursor: zoom-in; }
 .scanpg.zoom .scanimg img, .scanpg.zoom .scanimg canvas { width: 250%; max-width: none; cursor: zoom-out; }
+.expages .scanimg { overflow: visible; max-height: none; }   /* sonst rollt jede Seite für sich und das gemeinsame Scrollen läuft ins Leere */
 .scanhead .grow { flex: 1; }
 dialog.scanview { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: none; border-radius: 0; background: #1a1a1a; color: #fff; overflow: hidden; }
 dialog.scanview[open] { display: flex; flex-direction: column; }
