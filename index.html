@@ -5076,7 +5076,7 @@ function assignRows(map, list) {
   list.forEach(m => {
     let best = null, bc = 1e9;
     rows.forEach(r => {
-      if (Math.abs(r.y - m.y) > far || m.px < r.x0 - W * 0.02 || m.px > r.x1 + W * 0.15) return;
+      if (Math.abs(r.y - m.y) > far || m.px < r.x0 - W * 0.02 || m.px > (m.cell ? m.cell[1] + W * 0.02 : r.x0 > W / 2 ? W * 1.2 : r.x1 + W * 0.15)) return;
       if (m.cell && (r.x0 < m.cell[0] - W * 0.03 || r.x1 > m.cell[1] + W * 0.03)) return;
       const c = Math.abs(r.y - m.y) * 4 + Math.abs(m.px - r.x1); if (c < bc) { bc = c; best = r; }
     });
@@ -5087,7 +5087,7 @@ function assignRows(map, list) {
   });
   groups.forEach(g => {
     const units = [];   // doppelt gesetzte Zeichen an derselben Stelle zählen als eines
-    g.list.sort((a, b) => a.y - b.y).forEach(m => { const u = units[units.length - 1]; if (u && m.y - u.y < H * 0.008) u.ms.push(m); else units.push({ y: m.y, ms: [m] }); });
+    g.list.sort((a, b) => a.y - b.y).forEach(m => { const u = units[units.length - 1]; if (u && m.y - u.y < H * 0.008 && m.e.t === u.ms[0].e.t && (m.e.c || '') === (u.ms[0].e.c || '') && Math.abs(m.px - u.ms[0].px) < W * 0.1) u.ms.push(m); else units.push({ y: m.y, ms: [m] }); });
     const rs = rows.filter(r => Math.abs(r.x0 - g.x0) < W * 0.06), n = units.length, k = rs.length, skip = H * 0.06;
     const cost = Array.from({ length: n + 1 }, (_, i) => new Array(k + 1).fill(i * skip)), how = Array.from({ length: n + 1 }, () => new Array(k + 1).fill(1));
     for (let i = 1; i <= n; i++) for (let j = 1; j <= k; j++) {
