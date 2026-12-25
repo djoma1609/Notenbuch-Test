@@ -5519,16 +5519,17 @@ function examStamp(cv, ex, d, pageKey, grade) {
     spots.forEach(o => {
       if (!o.auto || lines.has(o.e) || o.under || o.e.miss || o.gk == null || !o.cell || o.cell[1] - o.cell[0] > W * 0.6) return;
       const box = tableBoxes(map, s0).find(b => o.y > b[0] && o.y < b[1] + s0 * 0.5); if (!box) return;
-      let S = stacksOf(o.cell, box); if (!S.dd || S.st.length !== o.gt) return;   // nur wenn jede Teilaufgabe ihren Linienblock hat
-      const inkOn = (c, st) => st.filter(ly => map.share(c[0] + 6, ly - S.dd * 0.75, c[1] - 6, ly - 3) > 0.02);
+      let S = stacksOf(o.cell, box);
+      const inkOn = (c, st, dd) => st.filter(ly => map.share(c[0] + 6, ly - dd * 0.75, c[1] - 6, ly - 3) > 0.02);
       // Steht das Zeichen in der nicht gewählten Spalte und hat der Schüler in der gewählten geschrieben, gehört es dorthin.
       if (o.left != null && ((o.cell[0] + o.cell[1]) / 2 < W / 2) !== o.left) {
-        const oc = tableCell(map, o.left ? W * 0.27 : W * 0.73, S.st[o.gi][0] - 4, s0), So = oc && stacksOf(oc, box);
-        if (So && So.dd && So.st.length === o.gt && inkOn(oc, So.st[o.gi]).length) { o.cell = oc; S = So; o.y = -1; }
+        const oc = tableCell(map, o.left ? W * 0.27 : W * 0.73, o.y - s0 * 0.3, s0) || tableCell(map, o.left ? W * 0.27 : W * 0.73, o.y - s0 * 1.5, s0), So = oc && oc[1] - oc[0] < W * 0.6 && stacksOf(oc, box);
+        if (So && So.dd && So.st.length === o.gt && inkOn(oc, So.st[o.gi], So.dd).length) { o.cell = oc; S = So; o.y = -1; }
       }
+      if (!S.dd || S.st.length !== o.gt) return;   // nur wenn jede Teilaufgabe ihren Linienblock hat
       const want = S.st[o.gi];
-      if (o.y >= want[0] - S.dd * 0.85 && o.y <= want[want.length - 1] + S.dd * 0.25) return;   // steht schon bei der Antwort
-      const inked = inkOn(o.cell, want);
+      if (o.y >= want[0] - S.dd * 0.45 && o.y <= want[want.length - 1] + S.dd * 0.25) return;   // steht schon bei der Antwort
+      const inked = inkOn(o.cell, want, S.dd);
       if (!inked.length) return;
       const k = o.gk + ':' + o.gi + ':' + Math.round(o.cell[0] / 20); if (!out.has(k)) out.set(k, []); out.get(k).push({ o, inked, dd: S.dd });
     });
