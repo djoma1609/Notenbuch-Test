@@ -5221,6 +5221,7 @@ function answerBlanks(map) {
     }
   }
   // Ein schief gescannter Tabellenstrich zerfällt in Stücke: Was eine lange Linie fortsetzt, ist keine Lücke.
+  map.longs = longs;
   return (map.answers = out.filter(b => !longs.some(l => Math.abs(l[2] - b.y) <= 8 && l[0] < b.x1 + 10 && l[1] > b.x0 - 10)));
 }
 /* Antwortzeilen: Lücken auf gleicher Höhe („17 ___ dm² 30 ___ cm²“) sind eine Zeile. */
@@ -5490,6 +5491,40 @@ function examStamp(cv, ex, d, pageKey, grade) {
   });
   const lines = map ? assignRows(map, [...spots.values()].filter(m => !m.e.miss && !m.e.own), size * 0.95) : new Map();
   lines.forEach((g, e) => { const o = spots.get(e); if (o.auto) o.cell = g.row.cell; });
+  // Aufgaben mit freiem Text (Schreiblinien über die ganze Spalte): Ein Zeichen, das die KI auf den gedruckten Aufgabentext
+  // oder in eine andere Teilaufgabe gesetzt hat, gehört hinter die Antwort seiner Teilaufgabe (Wunsch der Lehrkraft, 26.12.2026).
+  if (map) {
+    answerBlanks(map); const LG = map.longs || [], W = cv.width, H = cv.height, s0 = size * 0.95; map.stk = map.stk || {};
+    const stacksOf = (cell, box) => {
+      const k = Math.round(cell[0] / 20) + ':' + Math.round(box[0]); if (map.stk[k]) return map.stk[k];
+      const cw = cell[1] - cell[0], ys = [];
+      LG.forEach(l => {
+        if (l[2] <= box[0] + 4 || l[2] >= box[1] - 4) return;
+        if (Math.min(l[1], cell[1]) - Math.max(l[0], cell[0]) < cw * 0.4 || l[0] < cell[0] - cw * 0.15 || l[1] > cell[1] + cw * 0.15) return;   // Linien über beide Spalten sind Tabellenlinien
+        const q = ys.find(v => Math.abs(v.y - l[2]) < 7); if (q) q.y = (q.y * q.n + l[2]) / ++q.n; else ys.push({ y: l[2], n: 1 });
+      });
+      ys.sort((a, b) => a.y - b.y);
+      const ds = ys.slice(1).map((v, i) => v.y - ys[i].y).filter(v => v > H * 0.012 && v < H * 0.04).sort((a, b) => a - b), dd = ds.length ? ds[ds.length >> 1] : 0, st = [];
+      if (dd) ys.forEach(v => { const q = st[st.length - 1]; if (q && v.y - q[q.length - 1] < dd * 1.5) q.push(v.y); else st.push([v.y]); });
+      return (map.stk[k] = { dd, st });
+    };
+    const out = new Map();
+    spots.forEach(o => {
+      if (!o.auto || lines.has(o.e) || o.under || o.e.miss || o.gk == null || !o.cell || o.cell[1] - o.cell[0] > W * 0.6) return;
+      const box = tableBoxes(map, s0).find(b => o.y > b[0] && o.y < b[1] + s0 * 0.5); if (!box) return;
+      const S = stacksOf(o.cell, box); if (!S.dd || S.st.length !== o.gt) return;   // nur wenn jede Teilaufgabe ihren Linienblock hat
+      const want = S.st[o.gi];
+      if (o.y >= want[0] - S.dd * 0.85 && o.y <= want[want.length - 1] + S.dd * 0.25) return;   // steht schon bei der Antwort
+      const inked = want.filter(ly => map.share(o.cell[0] + 6, ly - S.dd * 0.75, o.cell[1] - 6, ly - 3) > 0.02);
+      if (!inked.length) return;
+      const k = o.gk + ':' + o.gi + ':' + Math.round(o.cell[0] / 20); if (!out.has(k)) out.set(k, []); out.get(k).push({ o, inked, dd: S.dd });
+    });
+    out.forEach(list => list.forEach((q, i) => {
+      const n = q.inked.length, ly = q.inked[list.length === 1 ? n - 1 : Math.round(i * (n - 1) / (list.length - 1))], c = q.o.cell;
+      let end = c[0] + 6; for (let x = c[1] - 6; x > c[0] + 6; x -= 4) if (map.share(x - 4, ly - q.dd * 0.75, x, ly - 3) > 0.06) { end = x; break; }
+      q.o.px = Math.min(end + s0 * 0.4, c[1] - s0); q.o.y = ly - 3;
+    }));
+  }
 
   (hide.m ? [] : d.m || []).forEach((e, i) => {
     if (e.pg !== pageKey) return;
