@@ -5234,6 +5234,16 @@ function answerRows(map) {
   });
   return (map.rows = out.sort((a, b) => a.y - b.y));
 }
+/* Schreiblinien für freie Antworten: lange Linien, die in einer Spalte bleiben (Tabellenlinien laufen über beide Spalten). */
+function writeLines(map, x0, x1, y0, y1) {
+  answerBlanks(map); const tol = (x1 - x0) * 0.1, cl = [];
+  (map.longs || []).forEach(l => {
+    if (l[2] <= y0 + 4 || l[2] >= y1 - 4 || l[1] < x0 || l[0] > x1) return;
+    let q = cl.find(v => Math.abs(v.y - l[2]) < 7); if (!q) cl.push(q = { y: l[2], n: 0, a: l[0], b: l[1] });
+    q.y = (q.y * q.n + l[2]) / ++q.n; q.a = Math.min(q.a, l[0]); q.b = Math.max(q.b, l[1]);
+  });
+  return cl.filter(q => q.a >= x0 - tol && q.b <= x1 + tol && q.b - q.a > (x1 - x0) * 0.4).map(q => q.y).sort((a, b) => a - b);
+}
 /* Kästen der Aufgaben: Bereiche der Seite, die links und rechts von Tabellenlinien eingefasst sind. */
 function tableBoxes(map, s) {
   if (map.boxes) return map.boxes;
@@ -5269,6 +5279,8 @@ function assignRows(map, list, s) {
     const ys = ms.map(m => m.y).sort((a, b) => a - b), mid = ys[ys.length >> 1];
     const box = boxes.slice().sort((a, b) => Math.max(a[0] - mid, mid - a[1], 0) - Math.max(b[0] - mid, mid - b[1], 0))[0];
     if (!box) return;
+    // Freier Text (Schreiblinien): keine Antwortlücken – das Zeichen bleibt bei der Antwort, wo die KI es gesetzt hat.
+    if (writeLines(map, W * 0.04, W * 0.5, box[0], box[1]).length >= 2 || writeLines(map, W * 0.5, W * 0.96, box[0], box[1]).length >= 2) return;
     let rs = rows.filter(r => r.y > box[0] && r.y < box[1]);
     const two = rs.some(r => r.cell[1] - r.cell[0] < W * 0.6), left = ms[0].left;
     if (two) rs = rs.filter(r => r.cell[1] - r.cell[0] < W * 0.6);   // Zeilen über die ganze Breite gehören zur Überschrift
@@ -5494,23 +5506,17 @@ function examStamp(cv, ex, d, pageKey, grade) {
   // Aufgaben mit freiem Text (Schreiblinien über die ganze Spalte): Ein Zeichen, das die KI auf den gedruckten Aufgabentext
   // oder in eine andere Teilaufgabe gesetzt hat, gehört hinter die Antwort seiner Teilaufgabe (Wunsch der Lehrkraft, 26.12.2026).
   if (map) {
-    answerBlanks(map); const LG = map.longs || [], W = cv.width, H = cv.height, s0 = size * 0.95; map.stk = map.stk || {};
+    const W = cv.width, H = cv.height, s0 = size * 0.95; map.stk = map.stk || {};
     const stacksOf = (cell, box) => {
       const k = Math.round(cell[0] / 20) + ':' + Math.round(box[0]); if (map.stk[k]) return map.stk[k];
-      const cw = cell[1] - cell[0], ys = [];
-      LG.forEach(l => {
-        if (l[2] <= box[0] + 4 || l[2] >= box[1] - 4) return;
-        if (Math.min(l[1], cell[1]) - Math.max(l[0], cell[0]) < cw * 0.4 || l[0] < cell[0] - cw * 0.15 || l[1] > cell[1] + cw * 0.15) return;   // Linien über beide Spalten sind Tabellenlinien
-        const q = ys.find(v => Math.abs(v.y - l[2]) < 7); if (q) q.y = (q.y * q.n + l[2]) / ++q.n; else ys.push({ y: l[2], n: 1 });
-      });
+      const ys = writeLines(map, cell[0], cell[1], box[0], box[1]).map(y => ({ y }));
       ys.sort((a, b) => a.y - b.y);
       const ds = ys.slice(1).map((v, i) => v.y - ys[i].y).filter(v => v > H * 0.012 && v < H * 0.04).sort((a, b) => a - b), dd = ds.length ? ds[ds.length >> 1] : 0, st = [];
       if (dd) ys.forEach(v => { const q = st[st.length - 1]; if (q && v.y - q[q.length - 1] < dd * 1.5) q.push(v.y); else st.push([v.y]); });
       return (map.stk[k] = { dd, st });
     };
-    const out = new Map(), dbg = window.__stkDbg;
+    const out = new Map();
     spots.forEach(o => {
-      if (dbg) dbg.push([o.gk, o.gi, o.gt, Math.round(o.px), Math.round(o.y), o.auto ? 1 : 0, lines.has(o.e) ? 'L' : '', o.under ? 'U' : '', o.cell ? o.cell.map(Math.round).join('-') : 'nocell'].join(' '));
       if (!o.auto || lines.has(o.e) || o.under || o.e.miss || o.gk == null || !o.cell || o.cell[1] - o.cell[0] > W * 0.6) return;
       const box = tableBoxes(map, s0).find(b => o.y > b[0] && o.y < b[1] + s0 * 0.5); if (!box) return;
       const S = stacksOf(o.cell, box); if (!S.dd || S.st.length !== o.gt) return;   // nur wenn jede Teilaufgabe ihren Linienblock hat
