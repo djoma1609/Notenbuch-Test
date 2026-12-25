@@ -5508,8 +5508,9 @@ function examStamp(cv, ex, d, pageKey, grade) {
       if (dd) ys.forEach(v => { const q = st[st.length - 1]; if (q && v.y - q[q.length - 1] < dd * 1.5) q.push(v.y); else st.push([v.y]); });
       return (map.stk[k] = { dd, st });
     };
-    const out = new Map();
+    const out = new Map(), dbg = window.__stkDbg;
     spots.forEach(o => {
+      if (dbg) dbg.push([o.gk, o.gi, o.gt, Math.round(o.px), Math.round(o.y), o.auto ? 1 : 0, lines.has(o.e) ? 'L' : '', o.under ? 'U' : '', o.cell ? o.cell.map(Math.round).join('-') : 'nocell'].join(' '));
       if (!o.auto || lines.has(o.e) || o.under || o.e.miss || o.gk == null || !o.cell || o.cell[1] - o.cell[0] > W * 0.6) return;
       const box = tableBoxes(map, s0).find(b => o.y > b[0] && o.y < b[1] + s0 * 0.5); if (!box) return;
       const S = stacksOf(o.cell, box); if (!S.dd || S.st.length !== o.gt) return;   // nur wenn jede Teilaufgabe ihren Linienblock hat
