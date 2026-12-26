@@ -5461,7 +5461,10 @@ function examStamp(cv, ex, d, pageKey, grade) {
     return Object.assign(best, { c });
   };
   // Schrift in einem Feld, ohne die gedruckten Linien (fast durchgehend dunkle Streifen)
-  const inkRows = (x0, y0, x1, y1) => { let sum = 0, n = 0; for (let q = y0; q < y1; q += 2) { const v = map.share(x0, q, x1, q + 2); if (v < 0.3) { sum += v; n++; } } return n ? sum / n : 1; };
+  // Eine gedruckte Linie ist auch weit links und rechts dunkel; gedruckter Text in einem schmalen Feld zählt dagegen als Schrift.
+  const inkRows = (x0, y0, x1, y1) => { let sum = 0, n = 0; const pad = Math.max(0, (size * 5 - (x1 - x0)) / 2);
+    for (let q = y0; q < y1; q += 2) { const v = map.share(x0, q, x1, q + 2); if (v < 0.3 || (pad > 0 && map.share(Math.max(0, x0 - pad), q, Math.min(cv.width, x1 + pad), q + 2) < 0.5)) { sum += v; n++; } }
+    return n ? sum / n : 1; };
   // Vorab: in welcher Spalte und Zeile jedes Zeichen steht.
   const spots = new Map(), LV0 = examLevels(ex), GI = new Map(), GN = {};
   ex.tasks.forEach(t => { const gk = String(t.name || t.id).replace(/(\d)\s*[a-z]\)?$/i, '$1'); GI.set(t.id, { gk, gi: GN[gk] || 0 }); GN[gk] = (GN[gk] || 0) + 1; });
@@ -5560,7 +5563,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
         let end = -1; for (let x = c[1] - 6; x > c[0] + 6; x -= 4) if (map.share(x - 4, ly - q.dd * 0.75, x, ly - 3) > 0.06) { end = x; break; }
         const own = q.inR && !q.far && q.o.px > c[0] && q.o.px < c[1];   // die KI hat die Stelle in dieser Zeile selbst gewählt
         const wx = own ? q.o.px : end < 0 ? c[0] + s0 : Math.min(end + s0 * 0.4, c[1] - s0);
-        q.o.ft = { ly, dd: q.dd, rows: q.want, box: q.box, wx };
+        q.o.ft = { ly, dd: q.dd, rows: q.want, box: q.box, wx, end, own };
         q.o.px = wx; q.o.y = ly - 3;
       });
     });
@@ -5616,20 +5619,24 @@ function examStamp(cv, ex, d, pageKey, grade) {
         return best == null ? null : { x: best, y: yy, c: 0, s: sz, w }; };
       const y0f = ft.ly - 3, below = [], k0 = ft.rows.indexOf(ft.ly);
       for (let j = k0 + 1; k0 >= 0 && j < ft.rows.length && j <= k0 + 2; j++) {   // leere Zeilen direkt unter der Antwort, in derselben Teilaufgabe
-        const l = ft.rows[j]; if (l > ft.box[1] - 4 || map.share(cell[0] + 6, l - ft.dd * 0.75, cell[1] - 6, l - 3) > 0.006) break; below.push(l - 3); }
+        const l = ft.rows[j]; if (l > ft.box[1] - 4 || map.share(cell[0] + 6, l - ft.dd * 0.45, cell[1] - 6, l - 3) > 0.008) break; below.push(l - 3); }
       const txt = (kind === 'f' || kind === 'ff') && cc && !e.miss, tries = [];
-      const seq = (t, fs, ms) => ms.forEach(m => fs.forEach(f => tries.push([t, f, m])));
-      const big = [1, 0.9], nearBy = ['a1', 'b', 'a2'], all = ['a1', 'b', 'a2', 'c'];
+      const seq = (t, list) => list.forEach(([m, fs]) => fs.forEach(f => tries.push([t, f, m])));
+      const big = [1, 0.9], sm = [0.8], nearBy = [['a1', big], ['b', big], ['a1', sm], ['a2', big]], farOff = [['c', big], ['b', sm], ['a2', sm], ['c', sm]];
       if (txt) {
         const fullT = kind + '  ' + cc, resT = cc.includes('=') ? kind + '  ' + cc.slice(cc.lastIndexOf('=') + 1).trim() : null;
         const hasOk = d.p[e.a] > 0 && (d.m || []).some(m => m !== e && m.a === e.a && m.pg === pageKey && m.t === 'r');
-        if (resT && !hasOk) { seq(fullT, big, ['a1']); seq(resT, big, all); seq(resT, [0.8], all); }
-        else if (resT) { seq(fullT, big, nearBy); seq(resT, big, nearBy); seq(fullT, big, ['c']); seq(resT, big, ['c']); seq(fullT, [0.8], all); seq(resT, [0.8], all); }   // bei der Antwort geht vor ausführlich
-        else { seq(fullT, big, all); seq(fullT, [0.8], all); }
-      } else ['a1', 'a2'].forEach(m => tries.push([label || '', 1, m]));
+        if (resT && !hasOk) { seq(fullT, [['a1', big]]); seq(resT, nearBy); seq(resT, farOff); }
+        else if (resT) { seq(fullT, nearBy); seq(resT, nearBy); seq(fullT, farOff); seq(resT, farOff); }   // bei der Antwort geht vor ausführlich
+        else { seq(fullT, nearBy); seq(fullT, farOff); }
+      } else ['a0', 'a1', 'b', 'a2'].forEach(m => tries.push([label || '', 1, m]));   // Haken, f, ?: an der Stelle der KI, sonst hinter der Antwort, sonst darunter
       for (const [t, f, m] of tries) {
         const sz = sB * f, w = t ? handWidth(t, sz, 70 + i) : sz * 0.6, reach = txt ? 1e9 : sz * 3; let r = null;
-        if (m === 'a1') r = run(y0f, w, sz, cell[0] + 3, cell[1] - 3, ft.wx, reach);
+        const back = Math.max(cell[0] + 3, ft.end + sz * 0.2);   // hinter dem letzten Geschriebenen der Zeile
+        if (m === 'a0') { if (ft.own) r = run(y0f, w, sz, Math.max(cell[0] + 3, ft.wx - sz * 0.3), Math.min(cell[1] - 3, ft.wx + sz * 0.3 + w), ft.wx, reach); }
+        else if (!txt && m === 'a1') r = run(y0f, w, sz, back, cell[1] - 3, back, reach);
+        else if (!txt && m === 'a2') { if (nb && leftOwn) r = run(y0f, w, sz, back, Math.min(cell[1] - sz * 0.5 + w, nb[1] - 3), back, reach); }
+        else if (m === 'a1') r = run(y0f, w, sz, cell[0] + 3, cell[1] - 3, ft.wx, reach);
         else if (m === 'b') { for (const yb of below) { r = run(yb, w, sz, cell[0] + 3, cell[1] - 3, ft.wx, reach); if (r) break; } }
         else if (m === 'a2') { if (nb && leftOwn) r = run(y0f, w, sz, cell[0] + 3, Math.min(cell[1] - sz * 0.5 + w, nb[1] - 3), ft.wx, reach); }
         else if (nb) r = run(y0f, w, sz, nb[0] + 3, nb[1] - 3, leftOwn ? nb[0] + 3 : nb[1] - 3 - w, reach);
