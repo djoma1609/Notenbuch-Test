@@ -5522,7 +5522,9 @@ function examStamp(cv, ex, d, pageKey, grade) {
       ys.sort((a, b) => a.y - b.y);
       const ds = ys.slice(1).map((v, i) => v.y - ys[i].y).filter(v => v > H * 0.012 && v < H * 0.04).sort((a, b) => a - b), dd = ds.length ? ds[ds.length >> 1] : 0, st = [];
       if (dd) ys.forEach(v => { const q = st[st.length - 1]; if (q && v.y - q[q.length - 1] < dd * 1.5) q.push(v.y); else st.push([v.y]); });
-      return (map.stk[k] = { dd, st });
+      // Ein Strich des Schülers dicht über einer Schreiblinie (Durchgestrichenes) ist keine eigene Zeile: von unten nach oben im Zeilenabstand zählen.
+      const fit = st.map(q => q.reduceRight((keep, y) => (keep.length && keep[0] - y < dd * 0.75 ? keep : [y, ...keep]), []));
+      return (map.stk[k] = { dd, st: fit });
     };
     const out = new Map();
     spots.forEach(o => {
@@ -5557,7 +5559,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
         const c = q.o.cell, near = (pool, y) => pool.reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a));
         let ly;
         // Haken und einzelnes f bestätigen eine Antwort: nächste beschriebene Zeile. Eine Berichtigung darf auch auf einer leeren Zeile stehen.
-        if (q.inR) ly = near(!q.o.e.c && q.inked.length ? q.inked : q.want, q.o.y);
+        if (q.inR) { ly = near(q.want, q.o.y); const li = !q.o.e.c && q.inked.length ? near(q.inked, q.o.y) : null; if (li != null && Math.abs(li - q.o.y) <= q.dd * 0.75) ly = li; }
         else { const n = q.inked.length, i = away.indexOf(q);   // von außerhalb: allein zur nächsten beschriebenen Zeile, mehrere der Reihe nach verteilt
           ly = away.length === 1 ? (q.o.y < q.want[0] ? q.inked[0] : q.inked[n - 1]) : q.inked[Math.round(i * (n - 1) / (away.length - 1))]; }
         let end = -1; for (let x = c[1] - 6; x > c[0] + 6; x -= 4) if (map.share(x - 4, ly - q.dd * 0.75, x, ly - 3) > 0.06) { end = x; break; }
@@ -5610,6 +5612,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
       const nb0 = tableCell(map, nx, ft.ly - sB * 0.3, sB) || tableCell(map, nx, ft.ly - sB * 1.5, sB);
       const nb = nb0 && nb0[1] - nb0[0] < W * 0.6 && (leftOwn ? nb0[0] > cell[1] - 8 : nb0[1] < cell[0] + 8) ? nb0 : null;
       const gap = nb ? (leftOwn ? [cell[1] - 2, nb[0] + 2] : [nb[1] - 2, cell[0] + 2]) : null;   // der Spaltenstrich ist keine Schrift
+      // Die Schreiblinien der Nachbarspalte liegen oft etwas versetzt: Eine Berichtigung dort steht auf deren Linie, nicht quer hindurch.
+      const nbL = nb ? writeLines(map, nb[0], nb[1], ft.box[0], ft.box[1]) : [], cross = sz => nbL.some(l => l > ft.ly - 3 - sz * 0.62 && l < ft.ly - 3 + sz * 0.02);
       const inkAt = (x, yy, w, sz) => { const a = yy - sz * 0.72, b = yy + sz * 0.1;
         if (gap && x < gap[1] && x + w > gap[0]) return Math.max(gap[0] - x > 3 ? inkRows(x, a, gap[0], b) : 0, x + w - gap[1] > 3 ? inkRows(gap[1], a, x + w, b) : 0);
         return inkRows(x, a, x + w, b); };
@@ -5635,11 +5639,11 @@ function examStamp(cv, ex, d, pageKey, grade) {
         const back = Math.max(cell[0] + 3, ft.end + sz * 0.2);   // hinter dem letzten Geschriebenen der Zeile
         if (m === 'a0') { if (ft.own) r = run(y0f, w, sz, Math.max(cell[0] + 3, ft.wx - sz * 0.3), Math.min(cell[1] - 3, ft.wx + sz * 0.3 + w), ft.wx, reach); }
         else if (!txt && m === 'a1') r = run(y0f, w, sz, back, cell[1] - 3, back, reach);
-        else if (!txt && m === 'a2') { if (nb && leftOwn) r = run(y0f, w, sz, back, Math.min(cell[1] - sz * 0.5 + w, nb[1] - 3), back, reach); }
+        else if (!txt && m === 'a2') { if (nb && leftOwn && !cross(sz)) r = run(y0f, w, sz, back, Math.min(cell[1] - sz * 0.5 + w, nb[1] - 3), back, reach); }
         else if (m === 'a1') r = run(y0f, w, sz, cell[0] + 3, cell[1] - 3, ft.wx, reach);
         else if (m === 'b') { for (const yb of below) { r = run(yb, w, sz, cell[0] + 3, cell[1] - 3, ft.wx, reach); if (r) break; } }
-        else if (m === 'a2') { if (nb && leftOwn) r = run(y0f, w, sz, cell[0] + 3, Math.min(cell[1] - sz * 0.5 + w, nb[1] - 3), ft.wx, reach); }
-        else if (nb) r = run(y0f, w, sz, nb[0] + 3, nb[1] - 3, leftOwn ? nb[0] + 3 : nb[1] - 3 - w, reach);
+        else if (m === 'a2') { if (nb && leftOwn && !cross(sz)) r = run(y0f, w, sz, cell[0] + 3, Math.min(cell[1] - sz * 0.5 + w, nb[1] - 3), ft.wx, reach); }
+        else if (nb) { const hl = nbL.find(l => l > y0f - sz * 0.62 && l < y0f + sz * 0.3); r = run(hl == null ? y0f : hl - 3, w, sz, nb[0] + 3, nb[1] - 3, leftOwn ? nb[0] + 3 : nb[1] - 3 - w, reach); }
         if (r) { ftHit = r; if (txt) { label = t; cc = t.slice(kind.length).trim(); cc2 = ''; } break; }
       }
       if (ftHit) s = ftHit.s;
