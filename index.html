@@ -5530,13 +5530,14 @@ function examStamp(cv, ex, d, pageKey, grade) {
     spots.forEach(o => {
       if (!o.auto || lines.has(o.e) || o.under || o.e.miss || o.gk == null) return;
       // Knapp unter dem Kasten gesetzt: Das Zeichen gehört in den Kasten darüber.
-      const box = TB.find(b => o.y > b[0] && o.y < b[1]) || TB.find(b => o.y >= b[1] && o.y < b[1] + s0 * 1.7); if (!box) return;
+      const inBox = TB.find(b => o.y > b[0] && o.y < b[1]), box = inBox || TB.find(b => o.y >= b[1] && o.y < b[1] + s0 * 1.7); if (!box) return;
+      if (!inBox) { o.y = box[1] - s0 * 0.5; o.low = 1; }   // gilt auch, wenn die Zeilen des Kastens nicht sicher erkannt werden
       const yq = Math.min(o.y, box[1] - s0 * 0.6);
       if (!o.cell) o.cell = tableCell(map, o.px, yq - s0 * 0.3, s0) || tableCell(map, o.px, yq - s0 * 1.5, s0);
       if (!o.cell || o.cell[1] - o.cell[0] > W * 0.6) return;
       // Die Antwortblöcke sind die untersten im Kasten: Striche darüber (unterstrichene Überschrift) zählen nicht.
       const pick = q => (q && q.dd && q.st.length >= o.gt ? { dd: q.dd, st: q.st.slice(-o.gt) } : null);
-      let S = pick(stacksOf(o.cell, box)), far = !!o.sw || o.y >= box[1];   // far: Die Stelle der KI gilt nicht (andere Spalte, außerhalb)
+      let S = pick(stacksOf(o.cell, box)), far = !!o.sw || !!o.low;   // far: Die Stelle der KI gilt nicht (andere Spalte, außerhalb)
       const inkOn = (c, st, dd) => st.filter(ly => map.share(c[0] + 6, ly - dd * 0.75, c[1] - 6, ly - 3) > 0.01);
       // Beide Spalten eines Kastens haben gleich viele Schreibzeilen. Weicht eine ab (Linie unter dichter Schrift nicht erkannt),
       // ist die Zuordnung unsicher: Dann bleibt das Zeichen, wo die KI es gesetzt hat.
