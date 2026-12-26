@@ -5562,7 +5562,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
         if (q.inR) { ly = near(q.want, q.o.y); const li = !q.o.e.c && q.inked.length ? near(q.inked, q.o.y) : null; if (li != null && Math.abs(li - q.o.y) <= q.dd * 0.75) ly = li; }
         else { const n = q.inked.length, i = away.indexOf(q);   // von außerhalb: allein zur nächsten beschriebenen Zeile, mehrere der Reihe nach verteilt
           ly = away.length === 1 ? (q.o.y < q.want[0] ? q.inked[0] : q.inked[n - 1]) : q.inked[Math.round(i * (n - 1) / (away.length - 1))]; }
-        let end = -1; for (let x = c[1] - 6; x > c[0] + 6; x -= 4) if (map.share(x - 4, ly - q.dd * 0.75, x, ly - 3) > 0.06) { end = x; break; }
+        // Ende des Geschriebenen in dieser Zeile: nur der untere Teil der Zeile zählt, Unterlängen der Zeile darüber nicht.
+        let end = -1; for (let x = c[1] - 6; x > c[0] + 6; x -= 4) if (map.share(x - 4, ly - q.dd * 0.45, x, ly - 3) > 0.06) { end = x; break; }
         const own = q.inR && !q.far && q.o.px > c[0] && q.o.px < c[1];   // die KI hat die Stelle in dieser Zeile selbst gewählt
         const wx = own ? q.o.px : end < 0 ? c[0] + s0 : Math.min(end + s0 * 0.4, c[1] - s0);
         q.o.ft = { ly, dd: q.dd, rows: q.want, box: q.box, wx, end, own };
