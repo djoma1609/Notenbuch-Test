@@ -5536,7 +5536,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
       if (!o.cell || o.cell[1] - o.cell[0] > W * 0.6) return;
       // Die Antwortblöcke sind die untersten im Kasten: Striche darüber (unterstrichene Überschrift) zählen nicht.
       const pick = q => (q && q.dd && q.st.length >= o.gt ? { dd: q.dd, st: q.st.slice(-o.gt) } : null);
-      let S = pick(stacksOf(o.cell, box)), far = !!o.sw || yq !== o.y;   // far: Die Stelle der KI gilt nicht (andere Spalte, außerhalb)
+      let S = pick(stacksOf(o.cell, box)), far = !!o.sw || o.y >= box[1];   // far: Die Stelle der KI gilt nicht (andere Spalte, außerhalb)
       const inkOn = (c, st, dd) => st.filter(ly => map.share(c[0] + 6, ly - dd * 0.75, c[1] - 6, ly - 3) > 0.01);
       // Beide Spalten eines Kastens haben gleich viele Schreibzeilen. Weicht eine ab (Linie unter dichter Schrift nicht erkannt),
       // ist die Zuordnung unsicher: Dann bleibt das Zeichen, wo die KI es gesetzt hat.
@@ -5633,14 +5633,18 @@ function examStamp(cv, ex, d, pageKey, grade) {
         if (resT && !hasOk) { seq(fullT, [['a1', big]]); seq(resT, nearBy); seq(resT, farOff); }
         else if (resT) { seq(fullT, nearBy); seq(resT, nearBy); seq(fullT, farOff); seq(resT, farOff); }   // bei der Antwort geht vor ausführlich
         else { seq(fullT, nearBy); seq(fullT, farOff); }
-      } else ['a0', 'a1', 'b', 'a2'].forEach(m => tries.push([label || '', 1, m]));   // Haken, f, ?: an der Stelle der KI, sonst hinter der Antwort, sonst darunter
+      } else {   // Haken, f, ?: an der Stelle der KI, sonst hinter der Antwort; ist die Zeile voll, darunter – oder oben am Zeilenende, wenn darunter eine Berichtigung hingehört
+        const nxt = k0 >= 0 ? ft.rows[k0 + 1] : null, taken = [...spots.values()].some(o2 => o2.e !== e && o2.ft && o2.e.c && o2.cell && Math.abs(o2.cell[0] - cell[0]) < 20 && (o2.ft.ly === ft.ly || o2.ft.ly === nxt));
+        ['a0', 'a1', 'a2'].concat(taken ? ['up'] : ['b', 'up']).forEach(m => tries.push([label || '', 1, m]));
+      }
       for (const [t, f, m] of tries) {
         const sz = sB * f, w = t ? handWidth(t, sz, 70 + i) : sz * 0.6, reach = txt ? 1e9 : sz * 3; let r = null;
         const back = Math.max(cell[0] + 3, ft.end + sz * 0.2);   // hinter dem letzten Geschriebenen der Zeile
         if (m === 'a0') { if (ft.own) r = run(y0f, w, sz, Math.max(cell[0] + 3, ft.wx - sz * 0.3), Math.min(cell[1] - 3, ft.wx + sz * 0.3 + w), ft.wx, reach); }
         else if (!txt && m === 'a1') r = run(y0f, w, sz, back, cell[1] - 3, back, reach);
         else if (!txt && m === 'a2') { if (nb && leftOwn && !cross(sz)) r = run(y0f, w, sz, back, Math.min(cell[1] - sz * 0.5 + w, nb[1] - 3), back, reach); }
-        else if (m === 'a1') r = run(y0f, w, sz, cell[0] + 3, cell[1] - 3, ft.wx, reach);
+        else if (m === 'up') r = run(y0f - ft.dd * 0.55, w, sz, Math.max(cell[0] + 3, cell[1] - 3 - w - sz * 2), cell[1] - 3, cell[1] - 3 - w, reach);
+        else if (m === 'a1') r = run(y0f, w, sz, back, cell[1] - 3, Math.max(back, ft.wx), reach);   // nie vor der Antwort
         else if (m === 'b') { for (const yb of below) { r = run(yb, w, sz, cell[0] + 3, cell[1] - 3, ft.wx, reach); if (r) break; } }
         else if (m === 'a2') { if (nb && leftOwn && !cross(sz)) r = run(y0f, w, sz, cell[0] + 3, Math.min(cell[1] - sz * 0.5 + w, nb[1] - 3), ft.wx, reach); }
         else if (nb) { const hl = nbL.find(l => l > y0f - sz * 0.62 && l < y0f + sz * 0.3); r = run(hl == null ? y0f : hl - 3, w, sz, nb[0] + 3, nb[1] - 3, leftOwn ? nb[0] + 3 : nb[1] - 3 - w, reach); }
