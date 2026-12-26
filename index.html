@@ -5460,6 +5460,8 @@ function examStamp(cv, ex, d, pageKey, grade) {
     }
     return Object.assign(best, { c });
   };
+  // Schrift in einem Feld, ohne die gedruckten Linien (fast durchgehend dunkle Streifen)
+  const inkRows = (x0, y0, x1, y1) => { let sum = 0, n = 0; for (let q = y0; q < y1; q += 2) { const v = map.share(x0, q, x1, q + 2); if (v < 0.3) { sum += v; n++; } } return n ? sum / n : 1; };
   // Vorab: in welcher Spalte und Zeile jedes Zeichen steht.
   const spots = new Map(), LV0 = examLevels(ex), GI = new Map(), GN = {};
   ex.tasks.forEach(t => { const gk = String(t.name || t.id).replace(/(\d)\s*[a-z]\)?$/i, '$1'); GI.set(t.id, { gk, gi: GN[gk] || 0 }); GN[gk] = (GN[gk] || 0) + 1; });
@@ -5468,7 +5470,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
     const W = cv.width, H = cv.height, auto = !e.fix && !e.own, s = size * 0.95 * (e.fix ? e.z || 1 : Math.max(0.75, e.z || 1));
     let px = e.x * W, y = e.y * H, cell = tableCell(map, px, y - s * 0.3, s) || (auto ? tableCell(map, px, y - s * 1.5, s) : null);   // dicht über der unteren Tabellenlinie: etwas höher nachsehen
     // Steht das Zeichen in der Spalte, die der Schüler nicht gewählt hat, gehört es in dieselbe Zeile der anderen Spalte.
-    const task = e.a && ex.tasks.find(t => t.id === e.a);
+    const task = e.a && ex.tasks.find(t => t.id === e.a); let sw = 0;
     if (auto && cell && LV0 && task && cell[1] - cell[0] < W * 0.6) {
       const lv = (d.lv || {})[e.a] == null ? LV0.length - 1 : d.lv[e.a], left = (cell[0] + cell[1]) / 2 < W / 2;
       // Hat der Schüler an dieser Stelle selbst geschrieben, gehört das Zeichen zu dieser Schrift und bleibt dort.
@@ -5478,7 +5480,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
       if (left !== (lv === 0) && !(map && wrote(cell))) {
         const ox = px + (lv === 0 ? -1 : 1) * (cell[1] - cell[0]), other = tableCell(map, ox, y - s * 0.3, s) || tableCell(map, ox, y - s * 1.5, s);
         if (other) {
-          px = other[0] + (px - cell[0]); cell = other;   // gleiche Höhe, andere Spalte (nicht in die Kopfzeile)
+          px = other[0] + (px - cell[0]); cell = other; sw = 1;   // gleiche Höhe, andere Spalte (nicht in die Kopfzeile)
         }
       }
     }
@@ -5499,14 +5501,18 @@ function examStamp(cv, ex, d, pageKey, grade) {
         if (c && box) { cell = c; px = Math.max(c[0] + s * 0.3, Math.min(px, c[1] - s)); under = { top: hb.y + s * 1.9, bot: Math.min(box[1] - 3, hb.y + s * 6) }; y = under.top; }
       }
     }
-    spots.set(e, { e, px, y, cell, auto, n, under, ti: ex.tasks.findIndex(t => t.id === e.a), gk: task ? GI.get(task.id).gk : null, gi: task ? GI.get(task.id).gi : 0, gt: task ? GN[GI.get(task.id).gk] : 1, left: lvT == null ? null : lvT === 0 });
+    spots.set(e, { e, px, y, cell, auto, n, under, sw, ti: ex.tasks.findIndex(t => t.id === e.a), gk: task ? GI.get(task.id).gk : null, gi: task ? GI.get(task.id).gi : 0, gt: task ? GN[GI.get(task.id).gk] : 1, left: lvT == null ? null : lvT === 0 });
   });
   const lines = map ? assignRows(map, [...spots.values()].filter(m => !m.e.miss && !m.e.own), size * 0.95) : new Map();
   lines.forEach((g, e) => { const o = spots.get(e); if (o.auto) o.cell = g.row.cell; });
-  // Aufgaben mit freiem Text (Schreiblinien über die ganze Spalte): Ein Zeichen, das die KI auf den gedruckten Aufgabentext
-  // oder in eine andere Teilaufgabe gesetzt hat, gehört hinter die Antwort seiner Teilaufgabe (Wunsch der Lehrkraft, 26.12.2026).
+  // Aufgaben mit freiem Text (Schreiblinien über die ganze Spalte), Regeln der Lehrkraft vom 26.12.2026:
+  // 1. Jedes Zeichen gehört zu einer Schreibzeile seiner Teilaufgabe und bleibt auf deren Höhe – es rückt nie hinter eine
+  //    andere beschriebene Zeile (sonst stünde ein f hinter einer richtigen Rechnung).
+  // 2. Ein Zeichen auf dem gedruckten Aufgabentext, in der nicht gewählten Spalte, in einer anderen Teilaufgabe oder knapp
+  //    unter dem Kasten gehört zur nächsten beschriebenen Zeile seiner Teilaufgabe.
+  // 3. Nichts steht außerhalb des Kastens und nichts auf Schülerschrift (siehe weiter unten, „ft“).
   if (map) {
-    const W = cv.width, H = cv.height, s0 = size * 0.95; map.stk = map.stk || {};
+    const W = cv.width, H = cv.height, s0 = size * 0.95, TB = tableBoxes(map, s0); map.stk = map.stk || {};
     const stacksOf = (cell, box) => {
       const k = Math.round(cell[0] / 20) + ':' + Math.round(box[0]); if (map.stk[k]) return map.stk[k];
       const ys = writeLines(map, cell[0], cell[1], box[0], box[1]).map(y => ({ y }));
@@ -5517,32 +5523,48 @@ function examStamp(cv, ex, d, pageKey, grade) {
     };
     const out = new Map();
     spots.forEach(o => {
-      if (!o.auto || lines.has(o.e) || o.under || o.e.miss || o.gk == null || !o.cell || o.cell[1] - o.cell[0] > W * 0.6) return;
-      const box = tableBoxes(map, s0).find(b => o.y > b[0] && o.y < b[1] + s0 * 0.5); if (!box) return;
+      if (!o.auto || lines.has(o.e) || o.under || o.e.miss || o.gk == null) return;
+      // Knapp unter dem Kasten gesetzt: Das Zeichen gehört in den Kasten darüber.
+      const box = TB.find(b => o.y > b[0] && o.y < b[1]) || TB.find(b => o.y >= b[1] && o.y < b[1] + s0 * 1.7); if (!box) return;
+      const yq = Math.min(o.y, box[1] - s0 * 0.6);
+      if (!o.cell) o.cell = tableCell(map, o.px, yq - s0 * 0.3, s0) || tableCell(map, o.px, yq - s0 * 1.5, s0);
+      if (!o.cell || o.cell[1] - o.cell[0] > W * 0.6) return;
       // Die Antwortblöcke sind die untersten im Kasten: Striche darüber (unterstrichene Überschrift) zählen nicht.
       const pick = q => (q && q.dd && q.st.length >= o.gt ? { dd: q.dd, st: q.st.slice(-o.gt) } : null);
-      let S = pick(stacksOf(o.cell, box));
+      let S = pick(stacksOf(o.cell, box)), far = !!o.sw || yq !== o.y;   // far: Die Stelle der KI gilt nicht (andere Spalte, außerhalb)
       const inkOn = (c, st, dd) => st.filter(ly => map.share(c[0] + 6, ly - dd * 0.75, c[1] - 6, ly - 3) > 0.02);
       // Steht das Zeichen in der nicht gewählten Spalte und hat der Schüler in der gewählten geschrieben, gehört es dorthin.
       if (o.left != null && ((o.cell[0] + o.cell[1]) / 2 < W / 2) !== o.left) {
-        const oc = tableCell(map, o.left ? W * 0.27 : W * 0.73, o.y - s0 * 0.3, s0) || tableCell(map, o.left ? W * 0.27 : W * 0.73, o.y - s0 * 1.5, s0), So = oc && oc[1] - oc[0] < W * 0.6 ? pick(stacksOf(oc, box)) : null;
-        if (So && inkOn(oc, So.st[o.gi], So.dd).length) { o.cell = oc; S = So; o.y = -1; }
+        const ox = o.left ? W * 0.27 : W * 0.73, oc = tableCell(map, ox, yq - s0 * 0.3, s0) || tableCell(map, ox, yq - s0 * 1.5, s0), So = oc && oc[1] - oc[0] < W * 0.6 ? pick(stacksOf(oc, box)) : null;
+        if (So && inkOn(oc, So.st[o.gi], So.dd).length) { o.cell = oc; S = So; far = true; }
       }
       if (!S) return;   // nur wenn jede Teilaufgabe ihren Linienblock hat
-      const want = S.st[o.gi];
-      if (o.y >= want[0] - S.dd * 0.45 && o.y <= want[want.length - 1] + S.dd * 0.25) return;   // steht schon bei der Antwort
-      const inked = inkOn(o.cell, want, S.dd);
-      if (!inked.length) return;
-      const k = o.gk + ':' + o.gi + ':' + Math.round(o.cell[0] / 20); if (!out.has(k)) out.set(k, []); out.get(k).push({ o, inked, dd: S.dd });
+      const want = S.st[o.gi], dd = S.dd, inked = inkOn(o.cell, want, dd);
+      const inR = o.y >= want[0] - dd * 0.6 && o.y <= want[want.length - 1] + dd * 0.4;   // steht schon bei der Antwort
+      if (!inR && !inked.length) return;
+      const k = o.gk + ':' + o.gi + ':' + Math.round(o.cell[0] / 20); if (!out.has(k)) out.set(k, []); out.get(k).push({ o, want, dd, inked, inR, far, box });
     });
-    out.forEach(list => list.forEach((q, i) => {
-      const n = q.inked.length, ly = q.inked[list.length === 1 ? n - 1 : Math.round(i * (n - 1) / (list.length - 1))], c = q.o.cell;
-      let end = c[0] + 6; for (let x = c[1] - 6; x > c[0] + 6; x -= 4) if (map.share(x - 4, ly - q.dd * 0.75, x, ly - 3) > 0.06) { end = x; break; }
-      q.o.px = Math.min(end + s0 * 0.4, c[1] - s0); q.o.y = ly - 3;
-    }));
+    out.forEach(list => {
+      const away = list.filter(q => !q.inR).sort((a, b) => a.o.y - b.o.y || a.o.px - b.o.px);
+      list.forEach(q => {
+        const c = q.o.cell, near = (pool, y) => pool.reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a));
+        let ly;
+        // Haken und einzelnes f bestätigen eine Antwort: nächste beschriebene Zeile. Eine Berichtigung darf auch auf einer leeren Zeile stehen.
+        if (q.inR) ly = near(!q.o.e.c && q.inked.length ? q.inked : q.want, q.o.y);
+        else { const n = q.inked.length, i = away.indexOf(q);   // von außerhalb: allein zur nächsten beschriebenen Zeile, mehrere der Reihe nach verteilt
+          ly = away.length === 1 ? (q.o.y < q.want[0] ? q.inked[0] : q.inked[n - 1]) : q.inked[Math.round(i * (n - 1) / (away.length - 1))]; }
+        let end = -1; for (let x = c[1] - 6; x > c[0] + 6; x -= 4) if (map.share(x - 4, ly - q.dd * 0.75, x, ly - 3) > 0.06) { end = x; break; }
+        const own = q.inR && !q.far && q.o.px > c[0] && q.o.px < c[1];   // die KI hat die Stelle in dieser Zeile selbst gewählt
+        const wx = own ? q.o.px : end < 0 ? c[0] + s0 : Math.min(end + s0 * 0.4, c[1] - s0);
+        q.o.ft = { ly, dd: q.dd, rows: q.want, box: q.box, wx };
+        q.o.px = wx; q.o.y = ly - 3;
+      });
+    });
   }
 
-  (hide.m ? [] : d.m || []).forEach((e, i) => {
+  // Haken einer Textaufgabe zuerst: Sie stehen direkt hinter der Antwort, die Berichtigung dahinter.
+  const ML = (hide.m ? [] : d.m || []).map((e, i) => ({ e, i })), ftOk = q => { const o = spots.get(q.e); return !!(o && o.ft && q.e.t === 'r'); };
+  ML.filter(ftOk).concat(ML.filter(q => !ftOk(q))).forEach(({ e, i }) => {
     if (e.pg !== pageKey) return;
     if (isLine(e)) {
       const x0 = e.x * cv.width, y0 = e.y * cv.height, x1 = (e.x + e.w) * cv.width, y1 = (e.y - e.h) * cv.height, b = Math.hypot(x1 - x0, y1 - y0) * 0.012;
@@ -5569,8 +5591,48 @@ function examStamp(cv, ex, d, pageKey, grade) {
     const snap = auto && lines.has(e) ? lines.get(e) : null;
     if (snap) { px = snap.x; y = snap.y; }
     const ax = cell ? Math.max(colStart, Math.min(px, colEnd - s * 0.6)) : px; let ex0 = ax;
+    // Textaufgaben („ft“): Platz in dieser Reihenfolge suchen (Regeln der Lehrkraft, 26.12.2026) –
+    //   a1 in der Zeile der Antwort, in der eigenen Spalte;  b  auf der leeren Zeile direkt darunter;
+    //   a2 in der Zeile der Antwort, über den Spaltenstrich in die Nachbarspalte ragend;  c  auf gleicher Höhe in der Nachbarspalte.
+    // Erst in voller Größe, dann etwas kleiner. Nie auf Schrift, nie auf einem anderen Zeichen, nie außerhalb des Kastens.
+    // Eine Rechnung wird nur dann auf das Ergebnis gekürzt, wenn die Teilaufgabe keinen Haken hat: Mit Haken stimmt das Ergebnis
+    // schon, es fehlt die Rechnung – „f 80 kg“ neben richtigen 80 kg wäre ein Widerspruch.
+    const ft = auto && map && cell && at.ft ? at.ft : null; let ftHit = null;
+    if (ft) {
+      const sB = size * 0.95 * zz, leftOwn = (cell[0] + cell[1]) / 2 < W / 2, cw = cell[1] - cell[0], nx = leftOwn ? cell[1] + cw / 2 : cell[0] - cw / 2;
+      const nb0 = tableCell(map, nx, ft.ly - sB * 0.3, sB) || tableCell(map, nx, ft.ly - sB * 1.5, sB);
+      const nb = nb0 && nb0[1] - nb0[0] < W * 0.6 && (leftOwn ? nb0[0] > cell[1] - 8 : nb0[1] < cell[0] + 8) ? nb0 : null;
+      const gap = nb ? (leftOwn ? [cell[1] - 2, nb[0] + 2] : [nb[1] - 2, cell[0] + 2]) : null;   // der Spaltenstrich ist keine Schrift
+      const inkAt = (x, yy, w, sz) => { const a = yy - sz * 0.72, b = yy + sz * 0.1;
+        if (gap && x < gap[1] && x + w > gap[0]) return Math.max(gap[0] - x > 3 ? inkRows(x, a, gap[0], b) : 0, x + w - gap[1] > 3 ? inkRows(gap[1], a, x + w, b) : 0);
+        return inkRows(x, a, x + w, b); };
+      const hitB = (x, yy, w, sz) => boxes.some(r => x < r.x + r.w + sz * 0.12 && x + w + sz * 0.12 > r.x && yy - sz * 0.6 < r.y + r.h - 4 && yy + sz * 0.05 > r.y + 4);
+      const run = (yy, w, sz, lo, hi, want, reach) => { let best = null, bc = 1e9;
+        for (let xx = lo; xx <= hi - w; xx += sz * 0.2) { const c = Math.abs(xx - want); if (c >= bc || c > reach || hitB(xx, yy, w, sz) || inkAt(xx, yy, w, sz) > 0.012) continue; bc = c; best = xx; }
+        return best == null ? null : { x: best, y: yy, c: 0, s: sz, w }; };
+      const y0f = ft.ly - 3, below = [], k0 = ft.rows.indexOf(ft.ly);
+      for (let j = k0 + 1; k0 >= 0 && j < ft.rows.length && j <= k0 + 2; j++) {   // leere Zeilen direkt unter der Antwort, in derselben Teilaufgabe
+        const l = ft.rows[j]; if (l > ft.box[1] - 4 || map.share(cell[0] + 6, l - ft.dd * 0.75, cell[1] - 6, l - 3) > 0.006) break; below.push(l - 3); }
+      const txt = (kind === 'f' || kind === 'ff') && cc && !e.miss, tries = [];
+      const seq = t => [[1, 0.9], [0.8]].forEach(fs => ['a1', 'b', 'a2', 'c'].forEach(m => fs.forEach(f => tries.push([t, f, m]))));
+      if (txt) {
+        const fullT = kind + '  ' + cc, resT = cc.includes('=') ? kind + '  ' + cc.slice(cc.lastIndexOf('=') + 1).trim() : null;
+        const hasOk = d.p[e.a] > 0 && (d.m || []).some(m => m !== e && m.a === e.a && m.pg === pageKey && m.t === 'r');
+        if (resT && !hasOk) { tries.push([fullT, 1, 'a1'], [fullT, 0.9, 'a1']); seq(resT); }
+        else { seq(fullT); if (resT) seq(resT); }
+      } else ['a1', 'a2'].forEach(m => tries.push([label || '', 1, m]));
+      for (const [t, f, m] of tries) {
+        const sz = sB * f, w = t ? handWidth(t, sz, 70 + i) : sz * 0.6, reach = txt ? 1e9 : sz * 3; let r = null;
+        if (m === 'a1') r = run(y0f, w, sz, cell[0] + 3, cell[1] - 3, ft.wx, reach);
+        else if (m === 'b') { for (const yb of below) { r = run(yb, w, sz, cell[0] + 3, cell[1] - 3, ft.wx, reach); if (r) break; } }
+        else if (m === 'a2') { if (nb && leftOwn) r = run(y0f, w, sz, cell[0] + 3, Math.min(cell[1] - sz * 0.5 + w, nb[1] - 3), ft.wx, reach); }
+        else if (nb) r = run(y0f, w, sz, nb[0] + 3, nb[1] - 3, leftOwn ? nb[0] + 3 : nb[1] - 3 - w, reach);
+        if (r) { ftHit = r; if (txt) { label = t; cc = t.slice(kind.length).trim(); cc2 = ''; } break; }
+      }
+      if (ftHit) s = ftHit.s;
+    }
 
-    if (label && (kind === 'f' || kind === 'ff' || (e.miss && e.c))) {
+    if (!ftHit && label && (kind === 'f' || kind === 'ff' || (e.miss && e.c))) {
       const full = () => (kind === 'f' || kind === 'ff') ? kind + (cc ? '  ' + cc : '') : cc;
       const wOf = (t, sz) => handWidth(t, sz, 70 + i);
       // Reicht der Platz bis zum Spaltenrand nicht: nur das Ergebnis, sonst nur das f (die Lösung steht im Vorschlag neben dem Blatt).
@@ -5618,7 +5680,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
       }
       return auto ? freeSpot(q, sy, wide, s, colStart, cell ? colEnd : Math.max(colEnd, q + wide), !!snap) : { x: q, y: sy, c: 0 }; };
 
-    let spot = place();
+    let spot = ftHit || place();
     // Ist ringsum kein Platz frei (dichter Text bei Sachaufgaben), lieber etwas kleiner schreiben als über den Text.
     while (label && auto && spot.c > 0.09 && s > size * 0.95 * zz * (snap ? 0.66 : 0.8)) { s *= 0.85; wide = handWidth(label, s, 70 + i); spot = place(); }
     if (cc2 && map && auto) {   // liefe die zweite Zeile unten aus dem Kasten: doch eine Zeile, so groß wie sie in die Spalte passt
@@ -5642,14 +5704,13 @@ function examStamp(cv, ex, d, pageKey, grade) {
     }
     // Wäre die Berichtigung kleiner als lesbar, steht sie dort, wo Platz ist – auch wenn sie in die Nachbarspalte ragt
     // (Wunsch der Lehrkraft, 25.12.2026). Nie über den Tabellenrand, nie auf Schrift.
-    if (label && auto && map && cc && !e.miss && (kind === 'f' || kind === 'ff') && s < size * 0.68) {
+    if (!ftHit && label && auto && map && cc && !e.miss && (kind === 'f' || kind === 'ff') && s < size * 0.68) {
       const bx = tableBoxes(map, size * 0.95).find(b => sy > b[0] && sy < b[1] + size * 0.4);
       if (bx) {
         let lo = cell ? cell[0] : colStart, hi = cell ? cell[1] : colEnd;
         if (!snap && cell && hi - lo < W * 0.6) { const nx = (lo + hi) / 2 < W / 2 ? hi + (hi - lo) / 2 : lo - (hi - lo) / 2;
           const oc = tableCell(map, nx, sy - s * 0.3, s) || tableCell(map, nx, sy - s * 1.5, s); if (oc) { lo = Math.min(lo, oc[0]); hi = Math.max(hi, oc[1]); } }
-        // Schrift in einem Feld, ohne die gedruckten Linien (fast durchgehend dunkle Streifen)
-        const inkIn = (x0, y0, x1, y1) => { let sum = 0, n = 0; for (let q = y0; q < y1; q += 2) { const v = map.share(x0, q, x1, q + 2); if (v < 0.3) { sum += v; n++; } } return n ? sum / n : 1; };
+        const inkIn = inkRows;
         const lb = kind + '  ' + cc + cc2, rowYs = [...lines.values()].map(g => g.y); let found = null;
         for (let f = 0.85; f >= 0.5 && !found; f -= 0.05) {
           const s2 = size * 0.95 * f; if (s2 < s * 0.98 || (s2 <= s * 1.08 && !(spot.c > 0.09))) break;   // gleich groß nur, wenn es sonst auf Schrift läge
