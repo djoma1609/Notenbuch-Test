@@ -5244,6 +5244,16 @@ function writeLines(map, x0, x1, y0, y1) {
   });
   return cl.filter(q => q.a >= x0 - tol && q.b <= x1 + tol && q.b - q.a > (x1 - x0) * 0.4).map(q => q.y).sort((a, b) => a - b);
 }
+/* Die unterste Schreibzeile eines Kastens steht auf dem Kastenrand (keine eigene Schreiblinie). Gibt seine Höhe an dieser Spalte, sonst null. */
+function baseLine(map, x0, x1, last, dd, end) {
+  answerBlanks(map); const ys = [];
+  (map.longs || []).forEach(l => { if (l[2] > last + dd * 0.6 && l[2] < last + dd * 1.6 && l[0] < x1 && l[1] > x0 && (l[0] < x0 - 8 || l[1] > x1 + 8)) ys.push(l[2]); });
+  if (!ys.length) return null;
+  const top = Math.min(...ys), q = ys.filter(v => v < top + dd * 0.25), y = q.reduce((a, v) => a + v, 0) / q.length;   // die oberste: darunter folgt schon der nächste Kasten
+  // Zwischen zwei Kästen fehlen die senkrechten Linien: Dann ist es der Rand des nächsten Kastens.
+  const h2 = (y - last - 5) / 1.7;   // von der letzten Schreiblinie bis hierher müssen die senkrechten Linien durchlaufen
+  return y < end && h2 > 4 && tableCell(map, (x0 + x1) / 2, last + 2 + h2, h2) ? y : null;
+}
 /* Kästen der Aufgaben: Bereiche der Seite, die links und rechts von Tabellenlinien eingefasst sind. */
 function tableBoxes(map, s) {
   if (map.boxes) return map.boxes;
@@ -5316,7 +5326,15 @@ function assignRows(map, list, s) {
     let seq;
     if (two) {
       // Zwei Spalten („orange“ links, „grün“ rechts): nur die gewählte Spalte, von oben nach unten.
-      if (left != null) rs = rs.filter(r => ((r.cell[0] + r.cell[1]) / 2 < W / 2) === left);
+      if (left != null) {
+        const own = rs.filter(r => ((r.cell[0] + r.cell[1]) / 2 < W / 2) === left), oth = rs.filter(r => !own.includes(r));
+        // Unter der Schrift nicht erkannte Antwortzeile: Die andere Spalte hat sie auf gleicher Höhe.
+        if (grid && own.length > 1 && own.length < ms.length) oth.forEach(r => {
+          if (own.some(q => Math.abs(q.y - r.y) < grid.dd * 0.6)) return;
+          const near = own.reduce((a, b) => (Math.abs(b.y - r.y) < Math.abs(a.y - r.y) ? b : a)); if (Math.abs(near.y - r.y) < grid.dd * 2.3) own.push({ ...near, y: r.y });
+        });
+        rs = own;
+      }
       seq = [];
       rs.slice().sort((a, b) => a.y - b.y || a.x0 - b.x0).forEach(r => {
         const q = seq[seq.length - 1];
@@ -5429,7 +5447,97 @@ function pointBlanks(map) {
   return (map.blanks = out);
 }
 const markLabel = e => e.t === 'q' ? '?' : e.miss && e.c ? e.c : (e.t === 'f' || e.t === 'ff') ? e.t + (e.c ? '  ' + e.c : '') : '';
-function examStamp(cv, ex, d, pageKey, grade) {
+/* Eine Antwort, ein Zeichen (Wunsch der Lehrkraft, 27.12.2026): Haken und f stehen nie zugleich bei derselben Antwort.
+   Fehlt nur die Einheit, entscheidet die Strenge: hart und mittel f, weich Haken. */
+const EXAM_OFF = new WeakMap();   // Zeichen, das nicht gezeichnet wird → Zeichen, das an seiner Stelle steht
+const examUnitOnly = (e, why) => {
+  const c = String(e.c || ''); if (e.t !== 'f') return false;
+  if (/einheit(en)?\s+fehl|ohne\s+einheit/i.test(c)) return true;
+  const n = /^\s*(\d[\d.,]*)\s*[a-zA-Zäµ°€%]+[²³]?\s*$/.exec(c);
+  if (!n) return false;
+  const z = '(^|[^\\d,.])' + n[1].replace(/[.,]/g, '\\$&') + '(?![\\d]|[.,]\\d)', w = String(why || ''), no = '(?:(?!falsch|statt)[^.;()·])';
+  return new RegExp(z + '\\s+(steh\\S*\\s+)?ohne\\s+einheit(?!\\s+(ist\\s+)?falsch)', 'i').test(w)
+    || new RegExp(z + no + '{0,24}?(fehl\\S*\\s+(nur\\s+)?(die\\s+)?einheit|einheit\\S*' + no + '{0,16}?fehl)', 'i').test(w)
+    || new RegExp('einheit\\S*\\s+fehl\\S*\\s*\\(' + n[1].replace(/[.,]/g, '\\$&') + '(?![\\d])', 'i').test(w);
+};
+/* Das f gehört zu etwas, das zusätzlich fehlt (Rechnung, Antwortsatz): eigener Punkt, darf neben einem Haken stehen. */
+const examMissing = (e, why) => {
+  const c = String(e.c || ''); if (/fehl|^\s*(rechnung|antwort)|zuerst|zuletzt|davor|danach|reihenfolge/i.test(c)) return true;   // auch Hinweise zur Reihenfolge
+  return /[=·:+−-]\s*\d/.test(c) && /(rechnung|rechenweg|umwand\S*)[^.()]{0,60}(fehl|nicht (aufgeschrieben|hingeschrieben|sichtbar))|keine rechnung|kein rechenweg|(fehl\S*|ohne) (der |die |den )?(verlangte )?(rechnung|rechenweg)/i.test(String(why || ''));
+};
+/* Das falsch geschriebene Wort auf dem Blatt suchen: Korrifix nennt die Stelle nur ungefähr, oft eine Zeile zu tief (dann lag der
+   Strich auf gedrucktem Text) oder über zwei Wörtern. In Kästen mit Schreiblinien steht Schülerschrift immer auf einer Schreiblinie;
+   dort wird das Wort nach Wortlücken, Länge und Nähe bestimmt (Wunsch der Lehrkraft, 27.12.2026). */
+function examFindWords(map, list, s) {
+  const out = new Map(), few = c => { const n = new Map(); return c.filter(f => { const k = (n.get(f.y) || 0) + 1; n.set(f.y, k); return k < 6; }); };   // je Zeile die besten fünf, damit auch die Zeile darüber zur Wahl steht
+  const rest = list.map(e => ({ e, c: few(examFindWord(map, e, s, true) || []) })).filter(q => q.c.length);
+  // Jedes Wort auf dem Blatt nur einmal, zusammen so passend wie möglich. Wörter, die sich in die Quere kommen können, stehen nah beieinander.
+  const spans = f => [[f.x0, f.x1, f.y]].concat(f.more ? [f.more] : []);
+  const hit = (f, g) => spans(f).some(a => spans(g).some(b => Math.abs(a[2] - b[2]) < f.dd * 0.5 && Math.min(a[1], b[1]) - Math.max(a[0], b[0]) > 4));
+  // Korrifix nennt die Wörter in Lesereihenfolge: vertauschte Paare kosten etwas.
+  const swap = (f, g) => (Math.abs(f.y - g.y) < f.dd * 0.5 ? f.x0 > g.x0 : f.y > g.y) ? 0.6 : 0;
+  for (let i = 0; i < rest.length; i += 6) {
+    const Q = rest.slice(i, i + 6), done = [...out.values()]; let best = null, bc = 1e9; const at = [];
+    const go = (n, c) => { if (c >= bc) return; if (n === Q.length) { bc = c; best = at.slice(); return; }
+      let k = 0; for (const f of Q[n].c) { if (k > 11) break; if (done.some(g => hit(f, g)) || at.slice(0, n).some(g => g && hit(f, g))) continue; k++; at[n] = f; go(n + 1, c + f.c + at.slice(0, n).reduce((a, g) => a + (g ? swap(g, f) : 0), 0)); }
+      at[n] = null; go(n + 1, c + 4); };
+    go(0, 0); if (best) best.forEach((f, n) => { if (f) out.set(Q[n].e, f); });
+  }
+  return out;
+}
+function examFindWord(map, e, s, all) {
+  if (!map || !e.f) return null;
+  const W = map.W, H = map.H, mx = (e.x + Math.min(e.w || 0.12, 0.3) / 2) * W, my = e.y * H;
+  const box = tableBoxes(map, s).find(b => my > b[0] - s && my < b[1] + s); if (!box) return null;
+  const yq = Math.max(box[0] + s * 1.6, Math.min(my, box[1] - s * 0.6)), cell = tableCell(map, mx, yq - s * 0.3, s) || tableCell(map, mx, yq - s * 1.5, s);
+  if (!cell) return null;
+  const wl = writeLines(map, cell[0], cell[1], box[0], box[1]).slice(), ds = wl.slice(1).map((v, i) => v - wl[i]).filter(v => v > H * 0.012 && v < H * 0.04).sort((a, b) => a - b), dd = ds[ds.length >> 1];
+  if (!dd) return null;
+  // Unter dichter Schrift wird eine Linie nicht erkannt: aus der Nachbarspalte ergänzen (gleiche Höhe), dazu der Kastenrand.
+  const cwd = cell[1] - cell[0], nbx = (cell[0] + cell[1]) / 2 < W / 2 ? cell[1] + cwd / 2 : cell[0] - cwd / 2, nc = cwd < W * 0.6 ? tableCell(map, nbx, yq - s * 0.3, s) || tableCell(map, nbx, yq - s * 1.5, s) : null;
+  if (nc) writeLines(map, nc[0], nc[1], box[0], box[1]).forEach(v => { if (v > wl[0] && !wl.some(u => Math.abs(u - v) < dd * 0.6)) wl.push(v); });
+  // Unterbrochene Schreiblinie im Zeilenabstand über oder unter einer gefundenen: dünner, über weite Strecken dunkler Streifen.
+  for (let r = 0; r < 3; r++) wl.slice().forEach(v => [-dd, dd].forEach(o => {
+    if (wl.some(u => Math.abs(u - v - o) < dd * 0.6)) return; let b = 0, by = 0;
+    for (let y = v + o - dd * 0.2; y <= v + o + dd * 0.2; y++) { let n = 0; for (let x = cell[0]; x < cell[1]; x += 12) if (map.dark(x, y - 1, x + 12, y + 2) >= 9) n++; const q = n / Math.max(1, Math.ceil(cwd / 12)); if (q > b) { b = q; by = y; } }
+    if (b > 0.5 && by > box[0] + s && by < box[1] - s * 0.9) wl.push(by);
+  }));
+  wl.sort((a, b) => a - b);
+  const bl = baseLine(map, cell[0], cell[1], wl[wl.length - 1], dd, box[1] + s * 1.3); if (bl) wl.push(bl);
+  // Steht das Wort über der ersten Schreibzeile oder links neben dem Kasten, gibt es dort keine Zeile zum Einrasten: die genannte Stelle gilt.
+  if (wl[0] - my > dd * 0.55 || mx < cell[0] - s * 0.3) return null;
+  const n = String(e.f).trim().length, chars = Math.max(2, n), parts = String(e.f).trim().split(/\s+/), wOk = (w, ch) => w <= dd * 0.95 * ch && w >= dd * 0.18 * ch;
+  let best = null, prev = null; const cand = [];
+  for (const ly of wl) {
+    if (Math.abs(ly - my) > dd * 2.1) continue;
+    const y0 = ly - dd * 0.62, y1 = ly - (ly === bl ? 0.17 : 0.1) * dd, a = cell[0] + 2, b = cell[1] - 2;
+    const sh = map.share(a, y0, b, y1); if (sh < 0.006) continue;
+    if (sh > 0.45 && Math.abs(ly - my) < dd * 0.6) return null;   // Textmarker oder Durchgestrichenes: Wörter nicht zu trennen, die genannte Stelle gilt
+    const on = x => map.dark(x, y0, x + 2, y1) >= 2, seg = []; let q = -1, last = -1;
+    for (let x = Math.round(a); x < b; x += 2) { if (on(x)) { if (q < 0) q = x; last = x + 2; } else if (q >= 0 && x - last > dd * 0.04) { seg.push([q, last]); q = -1; } }
+    if (q >= 0) seg.push([q, last]);
+    const S = seg.filter(v => v[1] - v[0] > 3);
+    // Am Zeilenende getrennt geschrieben: erster Teil am Ende der Zeile darüber, zweiter am Anfang dieser Zeile.
+    if (parts.length === 2 && prev && S.length && ly - prev.y < dd * 1.5) {
+      const grow = (Q, back, ch) => { let b = null, bc = 1e9; for (let k = 1; k <= Q.length; k++) { const a = back ? Q[Q.length - k][0] : Q[0][0], z = back ? Q[Q.length - 1][1] : Q[k - 1][1], g = k < Q.length ? (back ? a - Q[Q.length - k - 1][1] : Q[k][0] - z) : dd; if (!wOk(z - a, ch)) continue;
+        const v = Math.abs(Math.log((z - a) / (dd * 0.42 * ch))) + 1.5 * Math.max(0, dd * 0.35 - g) / dd; if (v < bc) { bc = v; b = [a, z]; } } return b && [...b, bc]; };
+      const p1 = grow(prev.S, true, parts[0].length), p2 = grow(S, false, parts[1].length);
+      if (p1 && p2 && p1[1] > cell[1] - cwd * 0.2 && p2[0] < cell[0] + cwd * 0.2) { const c = (p1[2] + p2[2]) / 2 + 0.3 * Math.min(Math.abs(ly - my), Math.abs(prev.y - my)) / dd; cand.push({ c, x0: p2[0], x1: p2[1], y: ly, dd, cell, box, wl, end: S[S.length - 1][1], more: [p1[0], p1[1], prev.y] }); }
+    }
+    prev = { y: ly, S };
+    for (let i = 0; i < S.length; i++) for (let j = i; j < S.length && j < i + n * 2 + 3; j++) {
+      const w = S[j][1] - S[i][0]; if (w > dd * 0.95 * chars || w < dd * 0.18 * chars) continue;
+      let inner = 0; for (let k = i; k < j; k++) inner = Math.max(inner, S[k + 1][0] - S[k][1]);
+      const gl = i ? S[i][0] - S[i - 1][1] : dd, gr = j < S.length - 1 ? S[j + 1][0] - S[j][1] : dd, outer = Math.min(gl, gr, dd * 0.8);
+      const est = dd * 0.42 * chars, c = Math.abs(Math.log(w / est)) * (w > est ? 0.7 : 1.1) + 1.6 * Math.max(0, inner - outer * 0.8) / dd + 0.9 * Math.max(0, dd * 0.35 - outer) / dd * 2
+        + Math.abs((S[i][0] + S[j][1]) / 2 - mx) / (W * 0.09) + 0.3 * Math.abs(ly - my) / dd + 4 * Math.max(0, Math.abs(ly - my) / dd - 0.75);
+      cand.push({ c, x0: S[i][0], x1: S[j][1], y: ly, dd, cell, box, wl, end: S[S.length - 1][1] });
+    }
+  }
+  cand.sort((a, b) => a.c - b.c); if (cand[0] && cand[0].c > 1.6) return null; best = cand[0] || null;
+  return all ? cand : best;
+}
+function examStamp(cv, ex, d, pageKey, grade, env) {
   const ctx = cv.getContext('2d'), size = Math.max(28, cv.height * 0.03);
   ctx.setTransform(1, 0, 0, 1, 0, 0);   // scanDraw lässt die Drehung stehen
   const map = darkMap(cv, pageKey + '|' + cv.width + 'x' + cv.height + '|' + (cv._deg || 0));   // vor dem ersten Strich lesen
@@ -5465,11 +5573,20 @@ function examStamp(cv, ex, d, pageKey, grade) {
   const inkRows = (x0, y0, x1, y1) => { let sum = 0, n = 0; const pad = Math.max(0, (size * 5 - (x1 - x0)) / 2);
     for (let q = y0; q < y1; q += 2) { const v = map.share(x0, q, x1, q + 2); if (v < 0.3 || (pad > 0 && map.share(Math.max(0, x0 - pad), q, Math.min(cv.width, x1 + pad), q + 2) < 0.5)) { sum += v; n++; } }
     return n ? sum / n : 1; };
+  const soft = e => !e.ed && !e.own && !!env && examLevelOf(env.cfg || {}, e.a) === 'w' && examUnitOnly(e, env.w && env.w[e.a]);   // nur die Einheit fehlt, weich: Haken
+  (d.m || []).forEach(e => EXAM_OFF.delete(e));
+  // Teilaufgabe mit genau einem Haken und einem f: Ist fast alles falsch, bleibt nur das f.
+  (ex.tasks || []).forEach(t => {
+    if (!/\d\s*[a-z]\)?\s*$/.test(t.name || '') || d.p[t.id] == null) return;
+    const l = (d.m || []).filter(e => e.a === t.id && e.pg === pageKey && !e.miss && !isLine(e)), r = l.filter(e => e.t === 'r'), f = l.filter(e => /^ff?$/.test(e.t)), w = (env && env.w && env.w[t.id]) || '';
+    if (l.length !== 2 || r.length !== 1 || f.length !== 1 || l.some(e => e.fix || e.own || e.ed) || examMissing(f[0], w) || examUnitOnly(f[0], w)) return;
+    const q = d.p[t.id] / (+t.max || 1); if (q <= 0.2) EXAM_OFF.set(r[0], f[0]);
+  });
   // Vorab: in welcher Spalte und Zeile jedes Zeichen steht.
   const spots = new Map(), LV0 = examLevels(ex), GI = new Map(), GN = {};
   ex.tasks.forEach(t => { const gk = String(t.name || t.id).replace(/(\d)\s*[a-z]\)?$/i, '$1'); GI.set(t.id, { gk, gi: GN[gk] || 0 }); GN[gk] = (GN[gk] || 0) + 1; });
   (hide.m ? [] : d.m || []).forEach((e, n) => {
-    if (e.pg !== pageKey || isLine(e)) return;
+    if (e.pg !== pageKey || isLine(e) || e.hid) return;
     const W = cv.width, H = cv.height, auto = !e.fix && !e.own, s = size * 0.95 * (e.fix ? e.z || 1 : Math.max(0.75, e.z || 1));
     let px = e.x * W, y = e.y * H, cell = tableCell(map, px, y - s * 0.3, s) || (auto ? tableCell(map, px, y - s * 1.5, s) : null);   // dicht über der unteren Tabellenlinie: etwas höher nachsehen
     // Steht das Zeichen in der Spalte, die der Schüler nicht gewählt hat, gehört es in dieselbe Zeile der anderen Spalte.
@@ -5524,7 +5641,10 @@ function examStamp(cv, ex, d, pageKey, grade) {
       if (dd) ys.forEach(v => { const q = st[st.length - 1]; if (q && v.y - q[q.length - 1] < dd * 1.5) q.push(v.y); else st.push([v.y]); });
       // Ein Strich des Schülers dicht über einer Schreiblinie (Durchgestrichenes) ist keine eigene Zeile: von unten nach oben im Zeilenabstand zählen.
       const fit = st.map(q => q.reduceRight((keep, y) => (keep.length && keep[0] - y < dd * 0.75 ? keep : [y, ...keep]), []));
-      return (map.stk[k] = { dd, st: fit });
+      // Beschriebene unterste Zeile auf dem Kastenrand gehört zum letzten Block (raw = nur echte Schreiblinien, für den Spaltenvergleich).
+      const raw = fit.map(q => q.length), lq = fit[fit.length - 1], bl = lq && lq.length > 1 && dd ? baseLine(map, cell[0], cell[1], lq[lq.length - 1], dd, box[1] + s0 * 1.3) : null;
+      if (bl && map.share(cell[0] + 6, bl - dd * 0.6, cell[1] - 6, bl - dd * 0.2) > 0.01) lq.push(bl);
+      return (map.stk[k] = { dd, st: fit, raw });
     };
     const out = new Map();
     spots.forEach(o => {
@@ -5536,13 +5656,15 @@ function examStamp(cv, ex, d, pageKey, grade) {
       if (!o.cell) o.cell = tableCell(map, o.px, yq - s0 * 0.3, s0) || tableCell(map, o.px, yq - s0 * 1.5, s0);
       if (!o.cell || o.cell[1] - o.cell[0] > W * 0.6) return;
       // Die Antwortblöcke sind die untersten im Kasten: Striche darüber (unterstrichene Überschrift) zählen nicht.
-      const pick = q => (q && q.dd && q.st.length >= o.gt ? { dd: q.dd, st: q.st.slice(-o.gt) } : null);
+      // Ist die Aufgabe nicht nach a, b, c angelegt, hat aber mehrere Blöcke, zählen die Zeilen aller Blöcke.
+      const top1 = q => (q.raw[0] === 1 ? 1 : 0);   // einzelner Strich ganz oben: unterstrichene Überschrift
+      const pick = q => (q && q.dd && o.gt === 1 && q.st.length - top1(q) > 1 ? { dd: q.dd, st: [q.st.slice(top1(q)).flat()], raw: q.raw.slice(top1(q)) } : q && q.dd && q.st.length >= o.gt ? { dd: q.dd, st: q.st.slice(-o.gt), raw: q.raw.slice(-o.gt) } : null);
       let S = pick(stacksOf(o.cell, box)), far = !!o.sw || !!o.low;   // far: Die Stelle der KI gilt nicht (andere Spalte, außerhalb)
       const inkOn = (c, st, dd) => st.filter(ly => map.share(c[0] + 6, ly - dd * 0.75, c[1] - 6, ly - 3) > 0.01);
       // Beide Spalten eines Kastens haben gleich viele Schreibzeilen. Weicht eine ab (Linie unter dichter Schrift nicht erkannt),
       // ist die Zuordnung unsicher: Dann bleibt das Zeichen, wo die KI es gesetzt hat.
       const ax2 = (o.cell[0] + o.cell[1]) / 2 < W / 2 ? W * 0.73 : W * 0.27, c2 = tableCell(map, ax2, yq - s0 * 0.3, s0) || tableCell(map, ax2, yq - s0 * 1.5, s0), S2 = c2 && c2[1] - c2[0] < W * 0.6 ? pick(stacksOf(c2, box)) : null;
-      if (S && S2 && S.st.map(r => r.length).join() !== S2.st.map(r => r.length).join()) return;
+      if (S && S2 && S.raw.join() !== S2.raw.join()) return;
       // Steht das Zeichen in der nicht gewählten Spalte und hat der Schüler in der gewählten geschrieben, gehört es dorthin.
       if (o.left != null && ((o.cell[0] + o.cell[1]) / 2 < W / 2) !== o.left) {
         const ox = o.left ? W * 0.27 : W * 0.73, oc = tableCell(map, ox, yq - s0 * 0.3, s0) || tableCell(map, ox, yq - s0 * 1.5, s0), So = oc && oc[1] - oc[0] < W * 0.6 ? pick(stacksOf(oc, box)) : null;
@@ -5552,19 +5674,52 @@ function examStamp(cv, ex, d, pageKey, grade) {
       const want = S.st[o.gi], dd = S.dd, inked = inkOn(o.cell, want, dd);
       const inR = o.y >= want[0] - dd * 0.6 && o.y <= want[want.length - 1] + dd * 0.4;   // steht schon bei der Antwort
       if (!inR && !inked.length) return;
-      const k = o.gk + ':' + o.gi + ':' + Math.round(o.cell[0] / 20); if (!out.has(k)) out.set(k, []); out.get(k).push({ o, want, dd, inked, inR, far, box });
+      if (o.gt === 1 && !o.low && o.y > want[want.length - 1] + dd * 2.2) return;   // die gefundenen Linien gehören zur Kopfzeile, hier gibt es keine Schreiblinien
+      const k = o.gk + ':' + o.gi + ':' + ((o.cell[0] + o.cell[1]) / 2 < W / 2 ? 'l' : 'r'); if (!out.has(k)) out.set(k, []); out.get(k).push({ o, want, dd, inked, inR, far, box });
     });
+    const whyOf = e => (env && env.w && env.w[e.a]) || '', free0 = e => !e.fix && !e.own && !e.ed;
     out.forEach(list => {
+      list.forEach(q => { q.y0 = q.o.y; });
       const away = list.filter(q => !q.inR).sort((a, b) => a.o.y - b.o.y || a.o.px - b.o.px);
       list.forEach(q => {
-        const c = q.o.cell, near = (pool, y) => pool.reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a));
+        const near = (pool, y) => pool.reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a));
         let ly;
         // Haken und einzelnes f bestätigen eine Antwort: nächste beschriebene Zeile. Eine Berichtigung darf auch auf einer leeren Zeile stehen.
         if (q.inR) { ly = near(q.want, q.o.y); const li = !q.o.e.c && q.inked.length ? near(q.inked, q.o.y) : null; if (li != null && Math.abs(li - q.o.y) <= q.dd * 0.75) ly = li; }
         else { const n = q.inked.length, i = away.indexOf(q);   // von außerhalb: allein zur nächsten beschriebenen Zeile, mehrere der Reihe nach verteilt
           ly = away.length === 1 ? (q.o.y < q.want[0] ? q.inked[0] : q.inked[n - 1]) : q.inked[Math.round(i * (n - 1) / (away.length - 1))]; }
+        q.ly = ly;
+      });
+      // Eine Antwort, ein Zeichen: Landen Haken und f auf derselben Zeile, gehört jedes zu seiner eigenen beschriebenen Zeile –
+      // in der Reihenfolge, in der Korrifix sie genannt hat. (Zwei Antworten nebeneinander: Dazwischen steht Schrift.)
+      const ans = list.filter(q => free0(q.o.e) && (q.o.e.t === 'r' || (/^ff?$/.test(q.o.e.t) && !examMissing(q.o.e, whyOf(q.o.e))))).sort((a, b) => a.y0 - b.y0 || a.o.n - b.o.n);
+      const apart = (a, b) => { const x0 = Math.min(a.o.px, b.o.px) + s0 * 0.3, x1 = Math.max(a.o.px, b.o.px) - s0 * 0.3; return a.inR && b.inR && !a.far && !b.far && x1 - x0 > s0 && map.share(x0, a.ly - a.dd * 0.45, x1, a.ly - 3) > 0.03; };
+      const clash = (a, b) => (a.o.e.t === 'r') !== (b.o.e.t === 'r') && !apart(a, b);
+      const inked = list[0].inked;
+      if (ans.length > 1 && ans.length <= 7 && inked.length > 1 && ans.some((a, i) => ans.some((b, j) => j > i && a.ly === b.ly && clash(a, b)))) {
+        let best = null, bc = 1e9; const at = [];
+        const go = (i, from, c) => {
+          if (c >= bc) return;
+          if (i === ans.length) { bc = c; best = at.slice(); return; }
+          for (let r = from; r < inked.length; r++) { let p = 0; for (let j = 0; j < i; j++) if (at[j] === r && !clash(ans[j], ans[i])) p += 0.3; else if (at[j] === r) p += examUnitOnly(ans[i].o.e, whyOf(ans[i].o.e)) || examUnitOnly(ans[j].o.e, whyOf(ans[j].o.e)) ? 0 : 1.3;
+            at[i] = r; go(i + 1, r, c + p + Math.abs(inked[r] - ans[i].y0) / ans[i].dd); }
+        };
+        go(0, 0, 0);
+        if (best) ans.forEach((q, i) => { if (q.ly !== inked[best[i]]) { q.ly = inked[best[i]]; q.far = true; } });
+      }
+      // Bleibt es bei einer Zeile, ist es dieselbe Antwort: f – fehlt nur die Einheit, bei „weich“ der Haken.
+      ans.forEach(f => {
+        if (f.o.e.t === 'r') return;
+        const r = ans.filter(q => q.o.e.t === 'r' && q.ly === f.ly && clash(q, f) && !EXAM_OFF.has(q.o.e)); if (!r.length) return;
+        if (soft(f.o.e)) EXAM_OFF.set(f.o.e, r[0].o.e); else r.slice(0, 1).forEach(q => EXAM_OFF.set(q.o.e, f.o.e));
+      });
+      list.forEach(q => {
+        const c = q.o.cell, ly = q.ly;
+        q.o.row2 = list.some(p => p !== q && p.ly === ly && p.o.e.t === 'r' && !EXAM_OFF.has(p.o.e));   // in dieser Zeile steht schon ein Haken
         // Ende des Geschriebenen in dieser Zeile: nur der untere Teil der Zeile zählt, Unterlängen der Zeile darüber nicht.
-        let end = -1; for (let x = c[1] - 6; x > c[0] + 6; x -= 4) if (map.share(x - 4, ly - q.dd * 0.45, x, ly - 3) > 0.06) { end = x; break; }
+        let end = -1, xr = c[1] - 6;
+        for (let x = xr; x > c[1] - 22; x -= 4) if (map.share(x - 4, ly - q.dd * 0.45, x, ly - 3) < 0.02) { xr = x; break; }   // schräger Kastenrand ist keine Schrift
+        for (let x = xr; x > c[0] + 6; x -= 4) if (map.share(x - 4, ly - q.dd * 0.45, x, ly - 3) > 0.06) { end = x; break; }
         const own = q.inR && !q.far && q.o.px > c[0] && q.o.px < c[1];   // die KI hat die Stelle in dieser Zeile selbst gewählt
         const wx = own ? q.o.px : end < 0 ? c[0] + s0 : Math.min(end + s0 * 0.4, c[1] - s0);
         q.o.ft = { ly, dd: q.dd, rows: q.want, box: q.box, wx, end, own };
@@ -5574,11 +5729,13 @@ function examStamp(cv, ex, d, pageKey, grade) {
   }
 
   // Haken einer Textaufgabe zuerst: Sie stehen direkt hinter der Antwort, die Berichtigung dahinter.
-  const ML = (hide.m ? [] : d.m || []).map((e, i) => ({ e, i })), ftOk = q => { const o = spots.get(q.e); return !!(o && o.ft && q.e.t === 'r'); };
-  ML.filter(ftOk).concat(ML.filter(q => !ftOk(q))).forEach(({ e, i }) => {
-    if (e.pg !== pageKey) return;
+  // Der Strich für ein leeres Feld zuletzt: Er beginnt unter einem Zeichen, das im selben Feld steht.
+  const ML = (hide.m ? [] : d.m || []).map((e, i) => ({ e, i })), ftOk = q => { const o = spots.get(q.e); return isLine(q.e) ? 2 : o && o.ft && q.e.t === 'r' ? 0 : 1; };
+  [0, 1, 2].flatMap(n => ML.filter(q => ftOk(q) === n)).forEach(({ e, i }) => {
+    if (e.pg !== pageKey || e.hid || EXAM_OFF.has(e)) return;
     if (isLine(e)) {
-      const x0 = e.x * cv.width, y0 = e.y * cv.height, x1 = (e.x + e.w) * cv.width, y1 = (e.y - e.h) * cv.height, b = Math.hypot(x1 - x0, y1 - y0) * 0.012;
+      const x0 = e.x * cv.width, y0 = e.y * cv.height, x1 = (e.x + e.w) * cv.width, yt = (e.y - e.h) * cv.height;
+      const lowest = e.own || e.fix ? yt : Math.max(yt, ...boxes.filter(r => r.x < x1 && r.x + r.w > x0 && r.y + r.h * 0.5 > yt && r.y < y0).map(r => r.y + r.h + size * 0.1)), y1 = y0 - lowest > (y0 - yt) * 0.35 ? lowest : yt, b = Math.hypot(x1 - x0, y1 - y0) * 0.012;
       ctx.save(); ctx.strokeStyle = HAND_INK; ctx.lineWidth = Math.max(2.5, size * 0.06); ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo((x0 + x1) / 2 - b, (y0 + y1) / 2 - b, x1, y1); ctx.stroke(); ctx.restore(); return;
     }
@@ -5590,7 +5747,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
     // Bei voller Punktzahl ist nichts mehr unklar: Haken (jede Antwort bekommt ihr Zeichen, Wunsch der Lehrkraft 23.12.2026).
     const qTask = e.t === 'q' && e.a ? ex.tasks.find(t => t.id === e.a) : null;
     const qFull = qTask && d.p[e.a] != null && d.p[e.a] >= examTaskMax(ex, qTask, LV0 ? ((d.lv || {})[e.a] == null ? LV0.length - 1 : d.lv[e.a]) : null);
-    const kind = e.t === 'q' && e.a && d.p[e.a] === 0 ? 'f' : qFull ? 'r' : e.t;
+    const kind = e.t === 'q' && e.a && d.p[e.a] === 0 ? 'f' : qFull || soft(e) ? 'r' : e.t;
     let label = markLabel(Object.assign({}, e, { t: kind })), cc = e.c, cc2 = '';
     // Ein Haken, der schon fast an derselben Stelle steht (doppelt gesetzt), wird nicht noch einmal gezeichnet (Wunsch der Lehrkraft, 21.12.2026).
     const ok = kind !== 'q' && !e.miss && !(kind === 'f' || kind === 'ff');
@@ -5633,9 +5790,14 @@ function examStamp(cv, ex, d, pageKey, grade) {
       if (txt) {
         const fullT = kind + '  ' + cc, resT = cc.includes('=') ? kind + '  ' + cc.slice(cc.lastIndexOf('=') + 1).trim() : null;
         const hasOk = d.p[e.a] > 0 && (d.m || []).some(m => m !== e && m.a === e.a && m.pg === pageKey && m.t === 'r');
-        if (resT && !hasOk) { seq(fullT, [['a1', big]]); seq(resT, nearBy); seq(resT, farOff); }
+        // Fehlt nur die Einheit und ist bei der Antwort zu wenig Platz: nur die Einheit dahinter, statt das Ergebnis weit weg zu wiederholen.
+        const un = examUnitOnly(e, env && env.w && env.w[e.a]) && /^[\d.,\s]+\s*([a-zäöü]+[²³]?)$/i.exec(cc.slice(cc.lastIndexOf('=') + 1).trim());
+        if (un) { seq(resT || fullT, nearBy); seq(kind + '  ' + un[1], [['a1', big], ['b', big]]); seq(resT || fullT, farOff); }
+        else if (resT && !hasOk) { seq(fullT, [['a1', big]]); seq(resT, nearBy); seq(resT, farOff); }
         else if (resT) { seq(fullT, nearBy); seq(resT, nearBy); seq(fullT, farOff); seq(resT, farOff); }   // bei der Antwort geht vor ausführlich
         else { seq(fullT, nearBy); seq(fullT, farOff); }
+        // Fehlt etwas zusätzlich (Rechnung, Antwortsatz) und hat die Zeile einen Haken: lieber auf die leere Zeile darunter als direkt hinter den Haken.
+        if (at.row2) tries.sort((a, b) => (b[2] === 'b' && b[1] >= 0.9 && b[0] === fullT) - (a[2] === 'b' && a[1] >= 0.9 && a[0] === fullT));
       } else {   // Haken, f, ?: an der Stelle der KI, sonst hinter der Antwort; ist die Zeile voll, darunter – oder oben am Zeilenende, wenn darunter eine Berichtigung hingehört
         const nxt = k0 >= 0 ? ft.rows[k0 + 1] : null, taken = [...spots.values()].some(o2 => o2.e !== e && o2.ft && o2.e.c && o2.cell && Math.abs(o2.cell[0] - cell[0]) < 20 && (o2.ft.ly === ft.ly || o2.ft.ly === nxt));
         ['a0', 'a1', 'a2'].concat(taken ? ['up'] : ['b', 'up']).forEach(m => tries.push([label || '', 1, m]));
@@ -5652,6 +5814,11 @@ function examStamp(cv, ex, d, pageKey, grade) {
         else if (m === 'a2') { if (nb && leftOwn && !cross(sz)) r = run(y0f, w, sz, cell[0] + 3, Math.min(cell[1] - sz * 0.5 + w, nb[1] - 3), ft.wx, reach); }
         else if (nb) { const hl = nbL.find(l => l > y0f - sz * 0.62 && l < y0f + sz * 0.3); r = run(hl == null ? y0f : hl - 3, w, sz, nb[0] + 3, nb[1] - 3, leftOwn ? nb[0] + 3 : nb[1] - 3 - w, reach); }
         if (r) { ftHit = r; if (txt) { label = t; cc = t.slice(kind.length).trim(); cc2 = ''; } break; }
+      }
+      // Schräg eingescannt läuft die Schreiblinie durch den Fuß des Zeichens: Das ist keine Schrift, das Zeichen bleibt in der Zeile der Antwort.
+      if (!txt && ftHit && ftHit.y < y0f - ft.dd * 0.4) {
+        const x = Math.max(cell[0] + 3, ft.end + sB * 0.35), w = ftHit.w;
+        if (ft.end > 0 && x + w < cell[1] - 3 && !hitB(x, y0f, w, sB) && inkRows(x, y0f - sB * 0.72, x + w, y0f - sB * 0.2) < 0.012) ftHit = { x, y: y0f, c: 0, s: sB, w };
       }
       if (ftHit) s = ftHit.s;
     }
@@ -5726,7 +5893,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
         const lb = cc2 ? kind + '  ' + cc + cc2 : label; let s2 = size * 0.95 * zz, w2 = handWidth(lb, s2, 70 + i);
         if (w2 > oc[1] - oc[0] - 8) { s2 *= Math.max(0.66, (oc[1] - oc[0] - 8) / w2); w2 = handWidth(lb, s2, 70 + i); }
         const sp = freeSpot(Math.max(oc[0] + 4, Math.min(oc[0] + s2 * 0.4, oc[1] - w2 - 4)), sy, w2, s2, oc[0], oc[1], false);
-        if (sp.c < 0.05 && sp.x + w2 <= oc[1] + 1) { if (cc2) { cc = cc + cc2; cc2 = ''; } label = lb; s = s2; wide = w2; spot = sp; }
+        if (sp.c < 0.05 && sp.x + w2 <= oc[1] + 1 && inkRows(sp.x, sp.y - s2 * 0.72, sp.x + w2, sp.y + s2 * 0.1) < 0.012) { /* auch auf blasser Schrift nicht */ if (cc2) { cc = cc + cc2; cc2 = ''; } label = lb; s = s2; wide = w2; spot = sp; }
       }
     }
     // Wäre die Berichtigung kleiner als lesbar, steht sie dort, wo Platz ist – auch wenn sie in die Nachbarspalte ragt
@@ -5756,8 +5923,31 @@ function examStamp(cv, ex, d, pageKey, grade) {
         if (found) { cc = cc + cc2; cc2 = ''; label = lb; s = found.s; wide = found.w; spot = found; }
       }
     }
+    // Winzig auf Schrift oder in der anderen Spalte auf Schrift hilft die Berichtigung niemandem: dann nur das f, in voller Größe auf der freiesten Stelle bei der Antwort.
+    if (!ftHit && auto && map && cc && !e.miss && (kind === 'f' || kind === 'ff') && inkRows(spot.x, spot.y - s * 0.72, spot.x + wide, spot.y + s * 0.1) > (cell && (spot.x + wide < cell[0] || spot.x > cell[1]) ? 0.007 : s < size * 0.62 ? 0.03 : 1)) {
+      const s2 = size * 0.95 * zz, w2 = handWidth(kind, s2, 70 + i); let bc = 1e9, b = null;
+      // Zuerst die ganze Berichtigung auf einer freien Stelle in der eigenen Spalte suchen, möglichst nah bei der Antwort.
+      const ct = (cc + ' ' + cc2).trim(), full = [ct].concat(ct.includes('=') ? [ct.slice(ct.lastIndexOf('=') + 1).trim()] : []); let fb = null, fc = 1e9;
+      const c0 = cell ? cell[0] : colStart, c1 = cell ? cell[1] : colEnd, bx = tableBoxes(map, size * 0.95).find(q => sy > q[0] && sy < q[1] + size * 0.4);
+      if (bx) full.forEach((t, ti) => [0.9, 0.8, 0.7].forEach((f, fi) => {
+        const sz = size * 0.95 * f, tx = kind + '  ' + t, w = handWidth(tx, sz, 70 + i); if (w > c1 - c0 - 8) return;
+        for (let yy = Math.max(bx[0] + size * 3.4, sy - size * 2.2); yy <= Math.min(bx[1] - 4, sy + size * 5); yy += sz * 0.12) for (let xx = c0 + 4; xx <= c1 - w - 4; xx += sz * 0.25) {
+          const c = Math.abs(yy - sy) / size + Math.abs(xx - ax) / size * 0.04 + ti * 0.3 + fi * 0.35; if (c >= fc) continue;
+          if (boxes.some(r => xx < r.x + r.w + 4 && xx + w + 4 > r.x && yy - sz * 0.7 < r.y + r.h - 3 && yy + sz * 0.1 > r.y + 3)) continue;
+          if (inkRows(xx, yy - sz * 0.72, xx + w, yy + sz * 0.1) > 0.006) continue;
+          fc = c; fb = { x: xx, y: yy, c: 0, s: sz, w, t };
+        }
+      }));
+      const top = ft ? ft.rows[0] - ft.dd * 0.6 : at.under ? at.under.top : 0;   // nie im gedruckten Aufgabentext
+      for (let yy = Math.max(top, sy - s2 * 0.9); yy <= sy + s2 * 0.9; yy += s2 * 0.15) for (let xx = colStart + 3; xx <= Math.min(colEnd + (colEnd > W * 0.7 ? s2 * 1.6 : 0), W * 0.985) - w2; xx += s2 * 0.2) {
+        if (boxes.some(r => xx < r.x + r.w + 3 && xx + w2 + 3 > r.x && yy - s2 * 0.7 < r.y + r.h - 3 && yy + s2 * 0.1 > r.y + 3)) continue;
+        const v = inkRows(xx, yy - s2 * 0.7, xx + w2, yy + s2 * 0.1) * 12 + (boxes.some(r => Math.abs(r.y + r.h * 0.8 - yy) < s2 * 0.4 && xx < r.x + r.w + s2 * 1.5 && xx + w2 + s2 * 1.5 > r.x) ? 0.8 : 0) + /* nicht direkt neben einen Haken */ Math.abs(yy - sy) / s2 * 0.5 + Math.abs(xx - ax) / s2 * 0.05; if (v < bc) { bc = v; b = { x: xx, y: yy, c: 0 }; }
+      }
+      if (fb) { cc = fb.t; cc2 = ''; label = kind + '  ' + cc; s = fb.s; wide = fb.w; spot = fb; }
+      else if (b) { cc = ''; cc2 = ''; label = kind; s = s2; wide = w2; spot = b; }
+    }
     const x = spot.x; y = spot.y;
-    EXAM_SHIFT.set(e, [x / cv.width - e.x, (y - y0) / cv.height, s / (size * 0.95 * (e.z || 1)), (kind === 'f' || kind === 'ff') && !e.miss ? (cc || '') + (cc2 ? ' ' + cc2 : '') : null]);
+    EXAM_SHIFT.set(e, [x / cv.width - e.x, (y - y0) / cv.height, s / (size * 0.95 * (e.z || 1)), (kind === 'f' || kind === 'ff') && !e.miss ? (cc || '') + (cc2 ? ' ' + cc2 : '') : null, kind]);
     boxes.push({ x, y: y - s * 0.8, w: wide, h: s });
     done.push({ x: e.x * cv.width, y: y0, ok, a: e.a, row: lines.get(e) });
     if (kind !== 'q' && !e.miss) mrows.push({ y, ok: !(kind === 'f' || kind === 'ff') });
@@ -5806,19 +5996,55 @@ function examStamp(cv, ex, d, pageKey, grade) {
   });
   // Rechtschreibfehler: rot unterstrichen (leicht unregelmäßig wie von Hand), Berichtigung in Druckschrift darüber.
   // (x, y) = Anfang des falschen Wortes auf der Grundlinie, w/h = Breite/Höhe des Wortes – alles als Anteil der Seite.
+  const words = map && !hide.r ? examFindWords(map, (d.r || []).filter(e => e.pg === pageKey && !e.moved && !e.own), size * 0.95) : new Map();
   (hide.r ? [] : d.r || []).forEach((e, i) => {
     if (e.pg !== pageKey) return;
     // Der Unterstrich bleibt unter dem einen Wort (nicht quer über die Zeile) – höchstens 0,2 der Seitenbreite.
-    const x0 = e.x * cv.width, x1 = (e.x + Math.min(e.w || 0.12, 0.2)) * cv.width, y = e.y * cv.height, hh = Math.max(14, (e.h || 0.02) * cv.height);
+    const fw = words.get(e) || null, W = cv.width, H = cv.height;
+    const x0 = fw ? fw.x0 : e.x * W, x1 = fw ? fw.x1 : (e.x + Math.min(e.w || 0.12, 0.2)) * W, hh = fw ? fw.dd * 0.8 : Math.max(14, (e.h || 0.02) * H), y = fw ? fw.y - hh * 0.04 : e.y * H;
     const wob = n => (((i + 3) * 9301 + n * 49297) % 233280) / 233280 - 0.5;
     ctx.save(); ctx.strokeStyle = HAND_INK; ctx.lineWidth = Math.max(2.5, size * 0.06); ctx.lineCap = 'round';
     // Unterstrich knapp unter der Grundlinie, Berichtigung dicht über dem Wort und etwas kleiner (sonst ragt sie in die Zeile darüber)
     ctx.beginPath(); ctx.moveTo(x0, y + hh * 0.1 + wob(1) * 2);
     ctx.quadraticCurveTo((x0 + x1) / 2, y + hh * 0.16 + wob(2) * 3, x1, y + hh * 0.08 + wob(3) * 2);
+    if (fw && fw.more) { const [a, b, c] = fw.more; ctx.moveTo(a, c + hh * 0.06); ctx.lineTo(b, c + hh * 0.04); }
     ctx.stroke(); ctx.restore();
+    // Wort gefunden: die Berichtigung direkt am Wort.
+    if (e.c && (fw || e.co)) {
+      const s1 = Math.max(20, size * 0.8); let hit = null;
+      if (fw) {
+        // Immer direkt am Wort, mittig und in lesbarer Größe – nie in der anderen Spalte oder eine Zeile weiter (Wunsch der Lehrkraft,
+        // 28.12.2026). Gewählt wird die Stelle am Wort mit der wenigsten Schrift darunter: darüber, sonst dahinter oder darunter.
+        const c = fw.cell, mid = (x0 + x1) / 2;
+        const busy = (x, yy, w, s) => boxes.some(r => x < r.x + r.w + s * 0.2 && x + w + s * 0.1 > r.x && yy - s * 0.6 < r.y + r.h * 0.8 && yy + s * 0.05 > r.y + 3);
+        // Darunter nur, wenn die nächste Schreibzeile leer ist: sonst stünde das Wort bei einer fremden Antwort, auf Gedrucktem oder unter dem Kasten.
+        const li = fw.wl.indexOf(fw.y), nxt = li >= 0 && fw.wl[li + 1] - fw.y < fw.dd * 1.5 ? fw.wl[li + 1] : null;
+        const under = nxt && inkRows(c[0] + 3, nxt - fw.dd * 0.62, c[1] - 3, nxt - fw.dd * 0.12) < 0.006 && !boxes.some(r => r.x - s1 * 1.2 < x1 && r.x + r.w + s1 * 1.2 > x0 && r.y + r.h * 0.5 > fw.y + 4 && r.y + r.h * 0.5 < nxt) ? 0.2 : 1.6;
+        const lines = [...words.values()].filter(q => q !== fw);   // Striche unter anderen Wörtern
+        let bc = 1e9;
+        for (const f of [1.18, 1, 0.85]) {   // möglichst so groß wie die übrigen Zeichen
+          const s = s1 * f * (e.z || 1), w = handWidth(e.c, s, 50 + i), lo = c[0] + 3, hi = Math.max(lo + 1, c[1] + (c[1] < W * 0.7 ? 0 : s * 1.2) - w - 3), cx = Math.max(lo, Math.min(mid - w / 2, hi));
+          const test = (x, yy, base) => { if (x < lo || x > hi || yy - s * 0.7 < 2 || yy + s * 0.1 > H - 2) return;
+            const v = base + (f < 1 ? 0.22 : f > 1 ? 0 : 0.07) + inkRows(x, yy - s * 0.66, x + w, yy + s * 0.06) * 9 + (busy(x, yy, w, s) ? 1.5 : 0) + (lines.some(q => x < q.x1 && x + w > q.x0 && yy - s * 0.5 < q.y + 4 && yy > q.y) ? 0.25 : 0); if (v < bc) { bc = v; hit = [x, yy, s, w]; } };
+          for (let q = -8; q <= 8; q++) { const x = cx + q * s * 0.15, far = Math.abs(q) * 0.15 * 0.45;
+            for (const up of [0.58, 0.66, 0.74, 0.82, 0.9, 0.98]) test(x, fw.y - fw.dd * up, far + Math.abs(up - 0.8) * 0.4);
+            for (const dn of [0.72, 0.82, 0.92]) test(x, fw.y + fw.dd * dn, far + under); }
+          // dahinter nur am Ende der Zeile, nie zwischen zwei Wörtern
+          if (x1 > fw.end - s * 0.4) for (const g of [0.25, 0.45, 0.7, 1]) test(x1 + s * g, fw.y - 3, 0.2 + g * 0.2);
+        }
+        if (!hit) { const s = s1 * 0.85, w = handWidth(e.c, s, 50 + i); hit = [mid - w / 2, fw.y - fw.dd * 0.85, s, w]; }
+      } else { const s = e.co[2] * H * (e.z || 1); hit = [x0 + e.co[0] * W, y + e.co[1] * H, s, handWidth(e.c, s, 50 + i)]; }
+      const [hx, hy, s, w] = hit; boxes.push({ x: hx, y: hy - s * 0.8, w, h: s });
+      handText(ctx, e.c, hx, hy, s, 50 + i);
+      const bx0 = Math.min(x0, hx), bx1 = Math.max(x1, hx + w), by0 = Math.min(y - hh * 0.8, hy - s * 0.8), by1 = Math.max(y + hh * 0.25, hy + s * 0.2);
+      // Griff zum Verschieben: Wort und Berichtigung zusammen; was die App gefunden hat, merkt sich der Eintrag erst beim Anfassen.
+      EXAM_SHIFT.set(e, { x: bx0 / W, y: by0 / H, w: (bx1 - bx0) / W, h: (by1 - by0) / H, at: [x0 / W, y / H, (x1 - x0) / W, hh / H], co: [(hx - x0) / W, (hy - y) / H, s / (e.z || 1) / H] });
+      return;
+    }
+    EXAM_SHIFT.delete(e);
     // Berichtigung gut lesbar, auch wenn das Wort klein geschrieben ist
     if (e.c) {
-      const s = Math.max(18, size * 0.7, hh * 0.85) * (e.z || 1), w = handWidth(e.c, s, 50 + i), py = y - hh * 0.98;
+      const s = Math.max(18, size * 0.78, hh * 0.85) * (e.z || 1), w = handWidth(e.c, s, 50 + i), py = y - hh * 0.98;
       // nicht auf schon gesetzte Anmerkungen schreiben: weiter nach rechts rücken (Wunsch der Lehrkraft, 21.12.2026)
       const c = tableCell(map, x0, py - s * 0.3, s), lo = c ? c[0] : cv.width * 0.02, hi = c ? c[1] : cv.width * 0.98;
       const q = freeSpot(Math.max(lo, Math.min(fitX(x0, w, cv.width), hi - w)), py, w, s, lo, hi);
@@ -5894,11 +6120,11 @@ const EXAM_SYSTEM = `Du hilfst einer Lehrkraft beim Korrigieren einer schriftlic
 - Arbeitsauftrag wörtlich prüfen: Lies zu jeder Teilaufgabe (a, b, c …) den gedruckten Auftrag Wort für Wort und prüfe jede Vorgabe einzeln: geforderte Werkzeuge (z. B. „mit dem Zirkel“, „mit dem Lineal“ – freihand gezeichnete Kreise oder krumme Linien erfüllen das nicht), geforderte Bezeichnungen und Beschriftungen genau wie verlangt (z. B. „r“ statt des Wortes „Radius“, „M“ statt „Mittelpunkt“; ein Radius ist eine Strecke vom Mittelpunkt zur Kreislinie), geforderte Maße und Einheiten, geforderter Rechenweg („schriftlich“, „Rechnung aufschreiben“) und Darstellungsform. Jede nicht oder anders erfüllte Vorgabe kostet Punkte, bekommt ein eigenes „f“ an der Stelle und wird in der Begründung genannt. Nicht Verlangtes bringt keine Punkte.
 - Inhaltlich wohlwollend: Sinngemäß richtige Erklärungen in einfachen Worten bekommen in allen drei Werten volle Punkte, richtige Ansätze mit unklarer Begründung nur bei „weich“ halbe. Kleine Schreib- oder Formfehler bei sonst erfüllter Vorgabe kosten höchstens 0,25 (bei „weich“ nichts) – eine nicht erfüllte Vorgabe des Auftrags ist aber kein kleiner Formfehler. Volle Punkte nur, wenn wirklich alle Vorgaben erfüllt sind.
 - Bewerte alle Aufgaben aus dem Erwartungshorizont. Stehen auf dem Blatt weitere Aufgaben, markiere sie trotzdem mit Haken und f.
-- Haken und f („markierungen“): für JEDE einzelne Teilantwort (jede Lücke, jede Zeile, jeder Rechenschritt, jede Vorgabe einer Zeichnung) genau ein Eintrag (nie zwei Haken für dieselbe Zeile oder Lücke); jede bearbeitete Teilaufgabe bekommt mindestens einen. t = "r" richtig (Haken), "f" falsch, in einer begonnenen Antwort fehlend oder Vorgabe nicht erfüllt, "ff" Folgefehler (mit falschem Zwischenergebnis richtig weitergerechnet), "q" nur wenn die Stelle unleserlich oder eine Erklärung bloß ungenau ist. Wo Punkte abgezogen werden, steht mindestens ein "f" (oder "ff"/"q"), außer es fehlen nur leere Felder aus „leer“. Bei "f" in „richtig“ kurz die richtige Antwort oder was fehlt (höchstens etwa 30 Zeichen, z. B. "doppelt", "mit dem Zirkel zeichnen"), bei "ff" am ersten Fehler der Kette die richtige Antwort, sonst „richtig“ leer. x/y = linker Anfang des Eintrags auf seiner Grundlinie, direkt RECHTS neben der Teilantwort auf derselben Zeile (Haken direkt hinter dem Ergebnis, „f“ mit der richtigen Lösung direkt hinter der falschen Antwort, etwa eine halbe Kästchenbreite Abstand). Nur wenn rechts daneben Schrift steht, direkt darunter in die nächste freie Zeile unter dieselbe Antwort. Nie weit weg von der Antwort, nie auf Schrift des Schülers, nie auf gedrucktem Text, nie über einem anderen Eintrag, ganz innerhalb der Seite und nicht in der Spalte der Punktzahlen am rechten Rand (x + Länge bleibt unter 0,8). „aufgabe“ = die Aufgabe, zu der die Markierung gehört (z. B. "A3"). stelle_x und stelle_y immer -1.
-- Rechtschreibung: jedes sicher falsch geschriebene Wort der Schülerantworten (nicht den gedruckten Text) mit x = linker Anfang des Wortes, y = Grundlinie, w = Breite des Wortes, h = Höhe der Kleinbuchstaben samt Oberlängen, „falsch“ wie geschrieben, „richtig“ als ganzes Wort. Auch Groß-/Kleinschreibung, fehlende Buchstaben, ss/ß, Getrennt-/Zusammenschreibung. Unleserliche Wörter weglassen. Jedes falsche Wort genau einmal eintragen. Rechtschreibung ändert die Punkte nicht, außer der Erwartungshorizont sagt es.
+- Haken und f („markierungen“): für JEDE einzelne Teilantwort (jede Lücke, jede Zeile, jeder Rechenschritt, jede Vorgabe einer Zeichnung) genau ein Eintrag (nie zwei Haken für dieselbe Zeile oder Lücke); jede bearbeitete Teilaufgabe bekommt mindestens einen. t = "r" richtig (Haken), "f" falsch, in einer begonnenen Antwort fehlend oder Vorgabe nicht erfüllt, "ff" Folgefehler (mit falschem Zwischenergebnis richtig weitergerechnet), "q" nur wenn die Stelle unleserlich oder eine Erklärung bloß ungenau ist. Wo Punkte abgezogen werden, steht mindestens ein "f" (oder "ff"/"q"), außer es fehlen nur leere Felder aus „leer“. Bei "f" in „richtig“ kurz die richtige Antwort oder was fehlt (höchstens etwa 30 Zeichen, z. B. "doppelt", "mit dem Zirkel zeichnen"), bei "ff" am ersten Fehler der Kette die richtige Antwort, sonst „richtig“ leer. x/y = linker Anfang des Eintrags auf seiner Grundlinie, direkt RECHTS neben der Teilantwort auf derselben Zeile (Haken direkt hinter dem Ergebnis, „f“ mit der richtigen Lösung direkt hinter der falschen Antwort, etwa eine halbe Kästchenbreite Abstand). Nur wenn rechts daneben Schrift steht, direkt darunter in die nächste freie Zeile unter dieselbe Antwort. Nie weit weg von der Antwort, nie auf Schrift des Schülers, nie auf gedrucktem Text, nie über einem anderen Eintrag, ganz innerhalb der Seite und nicht in der Spalte der Punktzahlen am rechten Rand (x + Länge bleibt unter 0,8). „aufgabe“ = die Aufgabe, zu der die Markierung gehört (z. B. "A3"). Nie Haken und f für dieselbe Antwort: Bei mehreren Zeilen steht jedes Zeichen auf Höhe genau der Zeile, die es bewertet, in Lesereihenfolge. Stimmt das Ergebnis und fehlt zusätzlich etwas Verlangtes, beginnt der Hinweis mit dem Fehlenden, z. B. "Rechnung fehlt: 480 kg : 6" oder "Antwortsatz fehlt". stelle_x und stelle_y immer -1.
+- Rechtschreibung: jedes sicher falsch geschriebene Wort der Schülerantworten (nicht den gedruckten Text) mit x = linker Anfang des Wortes, y = Grundlinie, w = Breite des Wortes, h = Höhe der Kleinbuchstaben samt Oberlängen, „falsch“ wie geschrieben, „richtig“ als ganzes Wort. Miss jedes Wort einzeln: y ist die Schreiblinie, auf der genau dieses Wort steht – nie eine Zeile tiefer auf gedrucktem Text –, x und w umfassen nur dieses eine Wort, nicht das Wort davor. Reihenfolge wie auf dem Blatt. Auch Groß-/Kleinschreibung, fehlende Buchstaben, ss/ß, Getrennt-/Zusammenschreibung. Unleserliche Wörter weglassen. Jedes falsche Wort genau einmal eintragen. Rechtschreibung ändert die Punkte nicht, außer der Erwartungshorizont sagt es.
 - War eine Rechnung verlangt, gibt es die Punkte für Rechenweg und Zwischenschritte (z. B. Umwandeln) nur, wenn sie auf dem Blatt zu sehen sind – auch bei richtigem Ergebnis und auch bei „weich“. Das Ergebnis selbst zählt trotzdem.
 - Steht in der Musterlösung oder im Erwartungshorizont die Punktevergabe schon Schritt für Schritt (z. B. „Rechnung 1 Punkt, Ergebnis 1 Punkt“), zählt jeder Punkt nur, wenn dieser Schritt auf dem Blatt zu sehen ist. Die Rechnung muss dann dastehen, auch wenn die Aufgabenstellung nicht ausdrücklich verlangt, sie aufzuschreiben.
-- Einheit fehlt: Ist das Ergebnis eine Größe mit Einheit, stimmt die Zahl, aber die Einheit fehlt (z. B. „32“ statt 32 m²), gilt für den Ergebnispunkt: „hart“ 0 (falsch), „mittel“ ein halber Punkt, „weich“ der volle Ergebnispunkt. In allen drei Fällen an dieser Stelle kein Haken, sondern ein „f“ mit der Anmerkung „Einheit fehlt“ (nicht bloß das richtige Ergebnis wiederholen). Steht die Einheit nur im Antwortsatz, reicht das. Eine falsche Einheit oder ein falsch geschriebenes Ergebnis (z. B. „1,350 g“ statt 1,350 kg) zählt in allen drei Werten nicht.
+- Einheit fehlt: Ist das Ergebnis eine Größe mit Einheit, stimmt die Zahl, aber die Einheit fehlt (z. B. „32“ statt 32 m²), gilt für den Ergebnispunkt: „hart“ 0 (falsch), „mittel“ ein halber Punkt, „weich“ der volle Ergebnispunkt. In allen drei Fällen an dieser Stelle kein Haken, sondern ein „f“ mit der Anmerkung „Einheit fehlt“ (nicht bloß das richtige Ergebnis wiederholen); die App zeigt daraus bei „hart“ und „mittel“ das f, bei „weich“ einen Haken. Steht die Einheit nur im Antwortsatz, reicht das. Eine falsche Einheit oder ein falsch geschriebenes Ergebnis (z. B. „1,350 g“ statt 1,350 kg) zählt in allen drei Werten nicht.
 - Kurze Rechnung mit genau einem Ergebnis (ein Schritt plus, minus, mal oder geteilt): nur das richtige Ergebnis zählt, auch bei „weich“ keine Teilpunkte und kein Folgefehler. Sieht die Erwartung einen eigenen Punkt für die Rechnung vor, bleibt er für die richtig hingeschriebene Rechnung. Folgefehler gibt es nur bei längeren Rechenwegen; Umwandeln und Rechnen gilt als längerer Weg.
 - Nur abgeschrieben ist kein Rechenweg: Wird die Aufgabe nur abgeschrieben (z. B. „2 kg − 400 g“) und nicht wirklich umgewandelt oder gerechnet, gibt es dafür keine Punkte, auch nicht bei „mittel“ und „weich“ und auch keinen halben Punkt. Einen Punkt für das Umwandeln gibt es nur, wenn die Erwartung ihn nennt und die Umwandlung dasteht (z. B. 2000 g).
 - Falsch gesetztes Komma oder Punkt macht das Ergebnis falsch (z. B. „2,50 m“ statt 250 m, „1,350 g“ statt 1,350 kg): in allen drei Werten kein Punkt, nicht als „so gemeint“ werten.
@@ -6187,6 +6413,45 @@ async function examAskKI(cls, tab, st, col, pages, key) {
   const { content, cvs } = await examKIContent(cls, tab, st, col, pages);
   return examKIResult(col, pages, await examCall(EXAM_SYSTEM, EXAM_SCHEMA, content, key), cvs);
 }
+/* Korrifix lernt aus den Änderungen der Lehrkraft (Wunsch vom 27.12.2026): Was sie an früheren Vorschlägen geändert hat – Punkte, Zeichen,
+   Stellen, Rechtschreibung – geht als kurze Erfahrung mit der nächsten Korrektur mit. Ohne Namen; die Arbeit selbst zählt nie als Vorbild
+   für sich. Zuerst dieselbe Leistung, dann die neuesten anderen; höchstens 30 Zeilen. */
+function examLessons(col, sid) {
+  const rows = [], dy = { r: [], f: [] }, cut = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+  const sign = { r: 'Haken', f: 'f', ff: 'ff', q: '?' };
+  const wo = (x, y) => [Math.abs(x) > 0.03 ? Math.round(Math.abs(x) * 100) + ' % der Seitenbreite zu weit ' + (x < 0 ? 'rechts' : 'links') : '', Math.abs(y) > 0.008 ? String(Math.round(Math.abs(y) * 1000) / 1000).replace('.', ',') + ' der Seitenhöhe zu ' + (y < 0 ? 'tief' : 'hoch') + (Math.abs(y) > 0.02 ? ' (falsche Zeile)' : '') : ''].filter(Boolean).join(' und ');
+  for (const c of S.classes || []) for (const T of c.tabs || []) for (const C of T.columns || []) {
+    if (!C.exam) continue;
+    for (const s of c.students) {
+      if (C.id === col.id && s.id === sid) continue;
+      const kc = getCell(T, s.id, C.id + ':k'), pc = getCell(T, s.id, C.id + ':p'), k = kc && kc.v, d = pc && pc.v; if (!k || !d || !d.p) continue;
+      const at = (C.id === col.id ? '1' : '0') + (pc.m || ''), add = (kind, t) => rows.push({ at, kind, t }), name = id => { const t = C.exam.tasks.find(t => t.id === id); return t ? '„' + cut(t.name, 30) + '“' : ''; };
+      const here = C.id === col.id ? 'Diese Leistung, ' : '';
+      for (const t of C.exam.tasks) {
+        const a = (k.p || {})[t.id], b = d.p[t.id]; if (a == null || b == null || Math.abs(a - b) < 0.2) continue;
+        add('p', here + name(t.id) + ': du ' + fmtP(a) + ', Lehrkraft ' + fmtP(b) + ' von ' + fmtP(t.max) + ' P. Deine Begründung war: ' + cut((k.w || {})[t.id], 160));
+      }
+      (d.m || []).forEach(e => {
+        if (e.was && e.was[0] !== e.t) add('m', here + name(e.a) + ': dein Zeichen ' + sign[e.was[0]] + (e.was[1] ? ' „' + cut(e.was[1], 40) + '“' : '') + ' wurde zu ' + (sign[e.t] || e.t) + '.');
+        if (e.own && e.a && !isLine(e)) add('m', here + name(e.a) + ': ' + (sign[e.t] || e.t) + ' fehlte und wurde ergänzt.');
+        // Stelle: nur Zeichen, die die Lehrkraft selbst verschoben hat, gegen die Stelle, die Korrifix genannt hatte
+        if (e.fix && e.au && !e.own) { const o = (k.m || []).filter(x => x.pg === e.pg && x.a === e.a && x.t === (e.was ? e.was[0] : e.t) && (x.c || '') === (e.was ? e.was[1] : e.c || '') && !isLine(x) && !d.m.some(u => u !== e && !u.fix && u.x === x.x && u.y === x.y))
+          .sort((a, b) => Math.hypot(a.x - e.au[0], a.y - e.au[1]) - Math.hypot(b.x - e.au[0], b.y - e.au[1])); if (o.length) { const p = [e.x - o[0].x, e.y - o[0].y]; dy[e.t === 'r' ? 'r' : 'f'].push(p); const w = wo(...p); if (w) add('s', here + name(e.a) + ': dein ' + sign[e.t] + (e.c ? ' „' + cut(e.c, 30) + '“' : '') + ' lag ' + w + '.'); } }
+      });
+      (d.mx || []).forEach(e => add('m', here + name(e.a) + ': dein Zeichen ' + (sign[e.t] || e.t) + (e.c ? ' „' + cut(e.c, 40) + '“' : '') + ' war überflüssig oder falsch und wurde gelöscht.'));
+      // Verschobener Strich: Korrifix hatte die falsche Stelle genannt
+      (d.r || []).forEach(r => { const o = r.moved && !r.own && (k.r || []).find(x => x.id === r.id), w = o && o.pg === r.pg && !(r.from && Math.abs(r.x - r.from[0]) < 0.03 && Math.abs(r.y - r.from[1]) < 0.012) && wo(r.x - o.x, r.y - o.y); if (w) add('s', here + 'Rechtschreibung „' + cut(o.f, 30) + '“: dein Strich lag ' + w + '.'); });
+      (d.rx || []).forEach(id => { const r = (k.r || []).find(x => x.id === id); if (r) add('r', '„' + cut(r.f, 30) + '“ → „' + cut(r.c, 30) + '“ war kein Fehler oder falsch gelesen.'); });
+      (d.r || []).forEach(r => { const o = r.edit && (k.r || []).find(x => x.id === r.id); if (o && o.c !== r.c) add('r', '„' + cut(o.f, 30) + '“: richtig ist „' + cut(r.c, 30) + '“, nicht „' + cut(o.c, 30) + '“.'); });
+    }
+  }
+  const seen = new Set(), list = rows.sort((a, b) => (a.at < b.at ? 1 : -1)).filter(r => !seen.has(r.t) && seen.add(r.t)), take = (k, n) => list.filter(r => r.kind === k).slice(0, n).map(r => '- ' + r.t);
+  const out = [...take('p', 12), ...take('m', 8), ...take('s', 5), ...take('r', 4)], med = l => l.slice().sort((a, b) => a - b)[l.length >> 1];
+  for (const [t, l] of Object.entries(dy)) { if (l.length < 4) continue; const x = med(l.map(v => v[0])), y = med(l.map(v => v[1])), p = [];
+    if (Math.abs(x) > 0.02) p.push(fmtP(Math.round(Math.abs(x) * 100)) + ' % der Seitenbreite zu weit ' + (x < 0 ? 'rechts' : 'links')); if (Math.abs(y) > 0.008) p.push('zu ' + (y < 0 ? 'tief' : 'hoch') + ' (' + String(Math.round(Math.abs(y) * 1000) / 1000).replace('.', ',') + ')');
+    if (p.length) out.push('- Stelle: Deine ' + (t === 'r' ? 'Haken' : 'f') + ' lagen meist ' + p.join(' und ') + '.'); }
+  return out.length ? 'Erfahrungen: So hat die Lehrkraft deine früheren Korrekturen geändert. Übernimm den Maßstab dahinter, wo er auf diese Arbeit passt; der Erwartungshorizont geht vor.\n' + out.join('\n') : '';
+}
 async function examKIContent(cls, tab, st, col, pages) {
   maskMust(tab, st, col, pages);
   const ex = col.exam, kz = 'S' + (cls.students.indexOf(st) + 1), sol = ex.sol || [], LVs = examLevels(ex);
@@ -6196,6 +6461,7 @@ async function examKIContent(cls, tab, st, col, pages) {
       (LVs ? '; je Stufe ' + LVs.map((l, li) => fmtP(examTaskMax(ex, t, li))).join(' / ') : '') + '):\n' + (t.exp || '(keine Angabe, siehe Musterlösung)')).join('\n\n') +
     (sol.length ? '\n\nZuerst ' + sol.length + ' Seite(n) Musterlösung mit Erwartungen der Lehrkraft, danach die Schülerarbeit.' : '') +
     '\n\nDie Schülerarbeit hat ' + pages.length + ' Seiten in dieser Reihenfolge. Schwarze Felder verdecken nur den Namen und gehören nicht zur Arbeit.' }];
+  const learned = examLessons(col, st.id); if (learned) content.push({ type: 'text', text: learned });
   for (let i = 0; i < sol.length; i++) content.push(...await examImage(sol[i].name, sol[i].r, 'Musterlösung Seite ' + (i + 1)));
   const cvs = [];
   for (let i = 0; i < pages.length; i++)
@@ -6832,7 +7098,7 @@ function examDialog(cls, tab, st, col) {
       ? [h('div', { class: 'exrow' }, h('span', { class: 'grow' }, 'Auf dem Scan: ' + cnt(d.m)),
           h('button', { type: 'button', onclick: () => { d.m = []; store(); drawMarks(); refresh(); } }, 'Entfernen'))]
       : km.length ? [h('div', { class: 'exrow' }, h('span', { class: 'grow' }, 'Vorschlag: ' + cnt(km)),
-          h('button', { type: 'button', onclick: () => { d.m = examCopy(km); store(); drawMarks(); refresh(); } }, 'Übernehmen'))] : []).concat(adds));
+          h('button', { type: 'button', onclick: () => { d.m = examCopy(km); delete d.mx; store(); drawMarks(); refresh(); } }, 'Übernehmen'))] : []).concat(adds));
   };
   // Rechtschreibung: Vorschläge übernehmen, ändern, verschieben oder ablehnen.
   const spellBox = h('div', { class: 'exspell' });
@@ -6933,12 +7199,18 @@ function examDialog(cls, tab, st, col) {
     const zoomer = o => f => { o.z = Math.max(0.5, Math.min(3, Math.round((o.z || 1) * f * 100) / 100)); if (o.z === 1) delete o.z; };
     // Kästchen genau dort, wo gezeichnet wird (auch an den Rand geschoben)
     const fx = (x, wpx) => fitX(x * W, wpx, W) / W;
-    if (!hd.r) d.r.forEach((e, i) => { if (e.pg === pk) { const z = e.z || 1; out.push({ ref: e, x: e.x, y: e.y - (e.h || 0.02) * (1.6 + z), w: Math.max(e.w || 0.12, e.c ? handWidth(e.c, Math.max(18, (e.h || 0.02) * cv.height * 0.85) * z, 50 + i) / W : 0, hw * 2), h: (e.h || 0.02) * (2.1 + z),
+    if (!hd.r) d.r.forEach((e, i) => { if (e.pg === pk) { const z = e.z || 1, sw = EXAM_SHIFT.get(e), r4 = v => +v.toFixed(4);
+      const pinR = () => { if (sw && !e.moved) { [e.x, e.y, e.w, e.h] = sw.at.map(r4); e.co = sw.co.map(r4); } if (!e.au) e.au = [r4(e.x), r4(e.y), e.z || 1]; };
+      out.push({ ref: e, x: sw ? sw.x : e.x, y: sw ? sw.y : e.y - (e.h || 0.02) * (1.6 + z), w: sw ? Math.max(sw.w, hw * 2) : Math.max(e.w || 0.12, e.c ? handWidth(e.c, Math.max(18, (e.h || 0.02) * cv.height * 0.85) * z, 50 + i) / W : 0, hw * 2), h: sw ? sw.h : (e.h || 0.02) * (2.1 + z),
       scale: e.c ? zoomer(e) : null,
-      move: (dx, dy) => { if (!e.au) e.au = [+e.x.toFixed(4), +e.y.toFixed(4), e.z || 1]; e.x += dx; e.y += dy; e.moved = true; },
+      move: (dx, dy) => { pinR(); if (!e.from) e.from = [r4(e.x), r4(e.y)]; e.x += dx; e.y += dy; e.moved = true; },
       edit: async () => { const v = await askText('Berichtigung', 'Richtige Schreibweise (wird darübergeschrieben)', e.c, 'Übernehmen'); if (v == null) return; e.c = v.trim(); e.edit = true; },
-      del: () => { d.r = d.r.filter(x => x !== e); if (fromK(e.id)) d.rx.push(e.id); } }); } });
-    if (!hd.m) d.m.forEach((e, i) => { if (e.pg === pk) {
+      del: () => { d.r = d.r.filter(x => x !== e); if (fromK(e.id)) d.rx.push(e.id); } });
+      // Das berichtigte Wort lässt sich auch allein verschieben; der Strich bleibt dann unter dem falschen Wort (28.12.2026).
+      if (sw && sw.co && e.c) { const s = sw.co[2] * cv.height * z;
+        out.push({ ref: e, sub: true, x: sw.at[0] + sw.co[0], y: sw.at[1] + sw.co[1] - s * 0.85 / cv.height, w: handWidth(e.c, s, 50 + i) / W, h: s * 1.05 / cv.height,
+          move: (dx, dy) => { pinR(); if (!e.from) e.from = [r4(e.x), r4(e.y)]; e.co = [e.co[0] + dx, e.co[1] + dy, e.co[2]]; e.moved = true; } }); } } });
+    if (!hd.m) d.m.forEach((e, i) => { if (e.pg === pk && !e.hid && !EXAM_OFF.has(e)) {
       if (isLine(e)) {
         out.push({ ref: e, x: e.x, y: e.y - e.h, w: e.w, h: e.h,
           scale: f => { const g = Math.max(0.02 / e.w, Math.min(f, (0.99 - e.x) / e.w, (e.y - 0.005) / e.h)); e.w = +(e.w * g).toFixed(4); e.h = +(e.h * g).toFixed(4); },
@@ -6947,15 +7219,16 @@ function examDialog(cls, tab, st, col) {
           del: () => { d.m = d.m.filter(x => x !== e); } });
         return;
       }
-      const sh = EXAM_SHIFT.get(e) || [0, 0, 1], z = (e.z || 1) * sh[2], s = size * 0.95 * z, label = markLabel(sh[3] == null || e.miss ? e : Object.assign({}, e, { c: sh[3] }));
+      const sh = EXAM_SHIFT.get(e) || [0, 0, 1], z = (e.z || 1) * sh[2], s = size * 0.95 * z, label = markLabel(e.miss ? e : Object.assign({}, e, { t: sh[4] || e.t }, sh[3] == null ? {} : { c: sh[3] }));
+      const twins = () => d.m.filter(o => EXAM_OFF.get(o) === e);   // Zeichen derselben Antwort, das nicht gezeichnet ist
       const wpx = Math.max(s * 0.7, label ? handWidth(label, s, 70 + i) : s * 0.6), x = fx(e.x + sh[0], wpx), y = e.y + sh[1];
       // au = Stelle und Größe, die die App selbst gewählt hatte: Aus dem Unterschied zur Stelle der Lehrkraft werden die Regeln
       // verbessert (Wunsch der Lehrkraft, 27.12.2026). Beim Anfassen bleibt das Zeichen so groß, wie es gezeichnet war.
-      const pin = () => { if (!e.fix) { e.au = [+x.toFixed(4), +y.toFixed(4), +z.toFixed(2)]; e.x = x; e.y = y; e.fix = 1; if (sh[3] != null) e.sc = sh[3]; if (Math.abs(sh[2] - 1) > 0.02) e.z = +z.toFixed(2); EXAM_SHIFT.delete(e); } };
+      const pin = () => { twins().forEach(o => { o.hid = 1; }); if (!e.fix) { e.au = [+x.toFixed(4), +y.toFixed(4), +z.toFixed(2)]; e.x = x; e.y = y; e.fix = 1; if (sh[3] != null) e.sc = sh[3]; if (Math.abs(sh[2] - 1) > 0.02) e.z = +z.toFixed(2); EXAM_SHIFT.delete(e); } };
       out.push({ ref: e, x: x - hw * 0.15 * z, y: y - sf * 0.95 * z, w: wpx / W + hw * 0.3 * z, h: sf * 1.2 * z, scale: f => { pin(); zoomer(e)(f); },
       move: (dx, dy) => { pin(); e.x += dx; e.y += dy; },
-      edit: () => { delete e.sc; e.t = e.t === 'r' ? 'f' : e.t === 'f' ? 'ff' : e.t === 'ff' ? 'q' : 'r'; delete e.miss; if (e.t === 'r' || e.t === 'q') delete e.c; },   // ✓ → f → ff → ? → ✓
-      del: () => { d.m = d.m.filter(x => x !== e); } }); } });
+      edit: () => { delete e.sc; twins().forEach(o => { o.hid = 1; }); if (sh[4] && !e.miss) e.t = sh[4]; if (!e.was && !e.own) e.was = [e.t, e.c || '']; e.ed = 1; e.t = e.t === 'r' ? 'f' : e.t === 'f' ? 'ff' : e.t === 'ff' ? 'q' : 'r'; delete e.miss; if (e.t === 'r' || e.t === 'q') delete e.c; },   // ✓ → f → ff → ? → ✓
+      del: () => { const tw = twins(); if (!e.own) { const w = e.was || [e.t, e.c || '']; d.mx = (d.mx || []).concat({ t: w[0], c: w[1], a: e.a }); } d.m = d.m.filter(x => x !== e && !tw.includes(x)); } }); } });
     const sp = d.pos.sum;
     if (sp && sp.pg === pk && (!hd.sum || !hd.note) && examSum(ex, d) != null) {
       const z = sp.z || 1, wpx = Math.max(hw * 4 * W * z, handWidth(fmtP(examSum(ex, d)) + '/' + fmtP(examMax(ex)) + ' P.', size * 1.1 * z, 31)), sh = EXAM_SHIFT.get(sp) || [0, 0, 1], x = fx(sp.x + sh[0], wpx), y = sp.y + sh[1];
@@ -7008,7 +7281,7 @@ function examDialog(cls, tab, st, col) {
           };
           box.addEventListener('pointermove', mv); box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
         });
-        if (!isSel) return [box];
+        if (!isSel || it.sub) return [box];
         // Leiste rechts neben der Anmerkung; reicht der Platz nicht, links davor, sonst darunter – nie über den Blattrand (Wunsch 09.12.2026)
         const tw = (it.edit ? 84 : 44) / Math.max(1, cv.getBoundingClientRect().width || 300);
         const where = it.x + it.w + tw <= 0.99 ? { cls: '', s: 'left:' + pct(it.x + it.w) + ';top:' + pct(it.y) }
@@ -7051,7 +7324,7 @@ function examDialog(cls, tab, st, col) {
     const pk = () => pages[idx].key;
     const paintOnly = () => {
       const img = imgs[idx]; if (!img || !img.naturalWidth) return;
-      scanDraw(fc, img, +((getCell(tab, st.id, pk().replace(':d:', ':r:')) || {}).v || 0)); examStamp(fc, ex, d, pk(), grade());
+      scanDraw(fc, img, +((getCell(tab, st.id, pk().replace(':d:', ':r:')) || {}).v || 0)); examStamp(fc, ex, d, pk(), grade(), { cfg: col, w: k && k.w });
     };
     let drawHits = () => {};
     fc.paint = () => { paintOnly(); drawHits(); syncB(); };
@@ -7292,7 +7565,7 @@ function examDialog(cls, tab, st, col) {
     const layer = h('div', { class: 'exlayer' });
     const img = new Image(); imgs[i] = img;
     let url = null;
-    const paintOnly = () => { scanDraw(cv, img, +((getCell(tab, st.id, p.key.replace(':d:', ':r:')) || {}).v || 0)); examStamp(cv, ex, d, p.key, grade()); };
+    const paintOnly = () => { scanDraw(cv, img, +((getCell(tab, st.id, p.key.replace(':d:', ':r:')) || {}).v || 0)); examStamp(cv, ex, d, p.key, grade(), { cfg: col, w: k && k.w }); };
     const drawHits = hitLayer(cv, layer, p.key, paintOnly);
     cv.paint = () => { if (!img.naturalWidth) return; paintOnly(); drawHits(); };
     cv.free = () => { if (url) URL.revokeObjectURL(url); };
