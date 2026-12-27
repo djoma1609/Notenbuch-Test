@@ -5656,7 +5656,10 @@ function examStamp(cv, ex, d, pageKey, grade) {
       if (ftHit) s = ftHit.s;
     }
 
-    if (!ftHit && label && (kind === 'f' || kind === 'ff' || (e.miss && e.c))) {
+    // Selbst verschoben: Der Text bleibt so, wie er beim Anfassen dastand (sc), und wird nicht noch einmal gekürzt.
+    const kept = e.fix && e.sc != null && !e.miss && (kind === 'f' || kind === 'ff');
+    if (kept) { cc = e.sc; cc2 = ''; label = kind + (cc ? '  ' + cc : ''); }
+    if (!ftHit && !kept && label && (kind === 'f' || kind === 'ff' || (e.miss && e.c))) {
       const full = () => (kind === 'f' || kind === 'ff') ? kind + (cc ? '  ' + cc : '') : cc;
       const wOf = (t, sz) => handWidth(t, sz, 70 + i);
       // Reicht der Platz bis zum Spaltenrand nicht: nur das Ergebnis, sonst nur das f (die Lösung steht im Vorschlag neben dem Blatt).
@@ -5754,7 +5757,7 @@ function examStamp(cv, ex, d, pageKey, grade) {
       }
     }
     const x = spot.x; y = spot.y;
-    EXAM_SHIFT.set(e, [x / cv.width - e.x, (y - y0) / cv.height, s / (size * 0.95 * (e.z || 1))]);
+    EXAM_SHIFT.set(e, [x / cv.width - e.x, (y - y0) / cv.height, s / (size * 0.95 * (e.z || 1)), (kind === 'f' || kind === 'ff') && !e.miss ? (cc || '') + (cc2 ? ' ' + cc2 : '') : null]);
     boxes.push({ x, y: y - s * 0.8, w: wide, h: s });
     done.push({ x: e.x * cv.width, y: y0, ok, a: e.a, row: lines.get(e) });
     if (kind !== 'q' && !e.miss) mrows.push({ y, ok: !(kind === 'f' || kind === 'ff') });
@@ -6932,7 +6935,7 @@ function examDialog(cls, tab, st, col) {
     const fx = (x, wpx) => fitX(x * W, wpx, W) / W;
     if (!hd.r) d.r.forEach((e, i) => { if (e.pg === pk) { const z = e.z || 1; out.push({ ref: e, x: e.x, y: e.y - (e.h || 0.02) * (1.6 + z), w: Math.max(e.w || 0.12, e.c ? handWidth(e.c, Math.max(18, (e.h || 0.02) * cv.height * 0.85) * z, 50 + i) / W : 0, hw * 2), h: (e.h || 0.02) * (2.1 + z),
       scale: e.c ? zoomer(e) : null,
-      move: (dx, dy) => { e.x += dx; e.y += dy; e.moved = true; },
+      move: (dx, dy) => { if (!e.au) e.au = [+e.x.toFixed(4), +e.y.toFixed(4), e.z || 1]; e.x += dx; e.y += dy; e.moved = true; },
       edit: async () => { const v = await askText('Berichtigung', 'Richtige Schreibweise (wird darübergeschrieben)', e.c, 'Übernehmen'); if (v == null) return; e.c = v.trim(); e.edit = true; },
       del: () => { d.r = d.r.filter(x => x !== e); if (fromK(e.id)) d.rx.push(e.id); } }); } });
     if (!hd.m) d.m.forEach((e, i) => { if (e.pg === pk) {
@@ -6944,12 +6947,14 @@ function examDialog(cls, tab, st, col) {
           del: () => { d.m = d.m.filter(x => x !== e); } });
         return;
       }
-      const sh = EXAM_SHIFT.get(e) || [0, 0, 1], z = (e.z || 1) * sh[2], s = size * 0.95 * z, label = markLabel(e);
+      const sh = EXAM_SHIFT.get(e) || [0, 0, 1], z = (e.z || 1) * sh[2], s = size * 0.95 * z, label = markLabel(sh[3] == null || e.miss ? e : Object.assign({}, e, { c: sh[3] }));
       const wpx = Math.max(s * 0.7, label ? handWidth(label, s, 70 + i) : s * 0.6), x = fx(e.x + sh[0], wpx), y = e.y + sh[1];
-      const pin = () => { if (!e.fix) { e.x = x; e.y = y; e.fix = 1; } };
+      // au = Stelle und Größe, die die App selbst gewählt hatte: Aus dem Unterschied zur Stelle der Lehrkraft werden die Regeln
+      // verbessert (Wunsch der Lehrkraft, 27.12.2026). Beim Anfassen bleibt das Zeichen so groß, wie es gezeichnet war.
+      const pin = () => { if (!e.fix) { e.au = [+x.toFixed(4), +y.toFixed(4), +z.toFixed(2)]; e.x = x; e.y = y; e.fix = 1; if (sh[3] != null) e.sc = sh[3]; if (Math.abs(sh[2] - 1) > 0.02) e.z = +z.toFixed(2); EXAM_SHIFT.delete(e); } };
       out.push({ ref: e, x: x - hw * 0.15 * z, y: y - sf * 0.95 * z, w: wpx / W + hw * 0.3 * z, h: sf * 1.2 * z, scale: f => { pin(); zoomer(e)(f); },
       move: (dx, dy) => { pin(); e.x += dx; e.y += dy; },
-      edit: () => { e.t = e.t === 'r' ? 'f' : e.t === 'f' ? 'ff' : e.t === 'ff' ? 'q' : 'r'; delete e.miss; if (e.t === 'r' || e.t === 'q') delete e.c; },   // ✓ → f → ff → ? → ✓
+      edit: () => { delete e.sc; e.t = e.t === 'r' ? 'f' : e.t === 'f' ? 'ff' : e.t === 'ff' ? 'q' : 'r'; delete e.miss; if (e.t === 'r' || e.t === 'q') delete e.c; },   // ✓ → f → ff → ? → ✓
       del: () => { d.m = d.m.filter(x => x !== e); } }); } });
     const sp = d.pos.sum;
     if (sp && sp.pg === pk && (!hd.sum || !hd.note) && examSum(ex, d) != null) {
