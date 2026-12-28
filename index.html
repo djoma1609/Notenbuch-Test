@@ -6025,7 +6025,9 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
       const top = Math.min(...here.map(p => p.y)) * cv.height + size * 0.3; let above = blanks.filter(f => f.y < top && top - f.y < cv.height * 0.3);   // die Stelle der Korrektur liegt oft erst bei der Antwort, bei Teilaufgabe b weit unter der Kopfzeile: es gilt die nächste Feldzeile darüber
       // Regel (Lehrkraft, 28.12.2026): Punkte stehen nur im Feld der Kopfzeile. Liegt die Stelle der Korrektur über der Kopfzeile ihrer
       // Aufgabe, gilt das nächste Feld darunter – nie eine Schreiblinie der Aufgabe davor.
-      if (!above.length) { const under = blanks.filter(f => f.y >= top && f.y - top < cv.height * 0.12 && !sums.has(f)); if (under.length) { const hi = Math.min(...under.map(f => f.y)); above = under.filter(f => f.y - hi < cv.height * 0.012); } }
+      // Liegt ein Feld knapp darunter und das nächste darüber weit weg (mehr als doppelt so weit), ist das darüber die Kopfzeile der Aufgabe davor.
+      const under = blanks.filter(f => f.y >= top && f.y - top < cv.height * 0.12 && !sums.has(f));
+      if (under.length) { const hi = Math.min(...under.map(f => f.y)), far = above.length ? top - Math.max(...above.map(f => f.y)) : Infinity; if (far > cv.height * 0.16 && far > 2 * (hi - top)) above = under.filter(f => f.y - hi < cv.height * 0.012); }
       if (!above.length) return;
       const low = Math.max(...above.map(f => f.y)), row = blanks.filter(f => Math.abs(low - f.y) < cv.height * 0.012);   // beide Felder der Kopfzeile, auch wenn eines knapp unter der Stelle liegt
       const lv = LV ? ((d.lv || {})[list[0].id] == null ? LV.length - 1 : d.lv[list[0].id]) : 0;
