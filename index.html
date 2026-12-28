@@ -5459,7 +5459,7 @@ function pointBlanks(map) {
       const mid = (a + L / 2) / W; if (!((mid > 0.3 && mid < 0.48) || (mid > 0.7 && mid < 0.93))) continue;   // Punktefelder stehen rechts in der Kopfzeile
       if (share(a, y - H * 0.012, end, y - 4) > 0.04 || share(a, y + 6, end, y + H * 0.007) > 0.06) continue;
       if (share(a - W * 0.09, y - H * 0.011, a - 6, y - 3) > 0.02) continue;   // Antwortlücken haben direkt davor Text, das Punktefeld nicht
-      if (share(a - W * 0.09, y - 2, a - 6, y + 3) > 0.1) continue;   // links läuft die Linie weiter: Rest einer Schreiblinie, kein Punktefeld
+      if (lineRun(map, a - W * 0.09 - 4, a + 2, y, 2)[0] >= W * 0.02) continue;   // links läuft die Linie weiter: Rest einer Schreiblinie, kein Punktefeld (ein angekreuztes Kästchen ergibt nur kurze Stücke)
       const r = share(end + 4, y - H * 0.011, end + W * 0.045, y);
       if (r < 0.04 || r > 0.4) continue;
       if (!out.some(f => Math.abs(f.y - y) < 10 && a < f.x + f.w && end > f.x)) out.push({ x: a, y, w: L });
@@ -5472,13 +5472,20 @@ const markLabel = e => e.t === 'q' ? '?' : e.miss && e.c ? e.c : (e.t === 'f' ||
    Fehlt nur die Einheit oder ist bei richtiger Zahl nur die Einheit falsch, entscheidet die Strenge: hart und mittel f, weich Haken. */
 const EXAM_OFF = new WeakMap();   // Zeichen, das nicht gezeichnet wird → Zeichen, das an seiner Stelle steht
 const examUnitOnly = (e, why) => {
-  const c = String(e.c || ''); if (e.t !== 'f') return false;
+  const c = String(e.c || ''); if (e.t !== 'f' && e.t !== 'q') return false;
   if (/einheit(en)?\s+fehl|ohne\s+einheit/i.test(c)) return true;
   const n = /^\s*(\d[\d.,]*)\s*([a-zA-Zäµ°€%]+[²³]?)\s*$/.exec(c);
   if (!n) return false;
-  // Zahl richtig, Einheit falsch („m statt m²“) zählt wie eine fehlende Einheit (Lehrkraft, 28.12.2026) – nicht, wenn auch die Zahl falsch ist.
-  const wu = new RegExp('(?:(\\d[\\d.,]*)\\s*)?(?:^|[\\s(])(?:mm|cm|dm|m|km|mg|g|kg|t|ml|l|a|ha|s|min|h|ct)[²³]?\\s+statt\\s+(?:(\\d[\\d.,]*)\\s*)?' + n[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\wäöü²³])', 'i').exec(String(why || ''));
-  if (wu && (!wu[1] || wu[1] === n[1]) && (!wu[2] || wu[2] === n[1])) return true;
+  // Zahl richtig, Einheit falsch („m statt m²“, „32 richtig (Einheit falsch)“) zählt wie eine fehlende Einheit (Lehrkraft, 28.12.2026).
+  // Nicht, wenn im selben Satz auch die Zahl als falsch genannt ist. Antwort 2 = Einheit falsch, true = Einheit fehlt.
+  const ws = String(why || '').split(/\.\s|\s[–·]\s/), U = n[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), N = n[1].replace(/[.,]/g, '\\$&');
+  const reU = new RegExp('(?:(\\d[\\d.,]*)\\s*|(?:^|[\\s(]))(?:mm|cm|dm|m|km|mg|g|kg|t|ml|l|a|ha|s|min|h|ct)[²³]?\\s+statt\\s+(?:(\\d[\\d.,]*)\\s*)?' + U + '(?![\\wäöü²³])', 'i');
+  const reR = new RegExp('(^|[^\\d,.])' + N + '(?![\\d]|[.,]\\d)\\s+richtig\\s*\\(?\\s*einheit\\S*\\s+falsch', 'i');
+  for (const p of ws) {
+    if (reR.test(p)) return 2;
+    const wu = reU.exec(p); if (!wu || (wu[1] && wu[1] !== n[1]) || (wu[2] && wu[2] !== n[1])) continue;
+    if (!/falsch/i.test(p.replace(/einheit\S*\s+(ist\s+)?falsch|falsche[rn]?\s+einheit/gi, ''))) return 2;
+  }
   const z = '(^|[^\\d,.])' + n[1].replace(/[.,]/g, '\\$&') + '(?![\\d]|[.,]\\d)', w = String(why || ''), no = '(?:(?!falsch|statt)[^.;()·])';
   return new RegExp(z + '\\s+(steh\\S*\\s+)?ohne\\s+einheit(?!\\s+(ist\\s+)?falsch)', 'i').test(w)
     || new RegExp(z + no + '{0,24}?(fehl\\S*\\s+(nur\\s+)?(die\\s+)?einheit|einheit\\S*' + no + '{0,16}?fehl)', 'i').test(w)
@@ -5785,9 +5792,13 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
     const qFull = qTask && d.p[e.a] != null && d.p[e.a] >= examTaskMax(ex, qTask, LV0 ? ((d.lv || {})[e.a] == null ? LV0.length - 1 : d.lv[e.a]) : null);
     // Regel (Lehrkraft, 28.12.2026): Ein „?“ steht nur, wenn die Antwort selbst unklar ist. Gibt es Punkte und fehlt laut Hinweis nur
     // etwas daneben (Rechnung, Antwortsatz), ist die Antwort richtig: Haken.
-    const qMiss = e.t === 'q' && !!e.a && d.p[e.a] > 0 && !e.ed && !e.own && /fehlt/i.test(e.c || '');
-    const kind = e.t === 'q' && e.a && d.p[e.a] === 0 ? 'f' : qFull || qMiss || soft(e) ? 'r' : e.t;
-    let label = markLabel(Object.assign({}, e, { t: kind })), cc = e.c, cc2 = '';
+    const qMiss = e.t === 'q' && !!e.a && d.p[e.a] > 0 && !e.ed && !e.own && /(rechnung|rechenweg|antwortsatz|antwort|satz|begründung)\S*\s+fehlt/i.test(e.c || '') && !/ergebnis\S*\s+fehlt/i.test(e.c || '');
+    // Ein „?“ an einem Ergebnis, bei dem nur die Einheit fehlt oder falsch ist, ist nicht unklar: f oder (weich) Haken wie bei jedem Einheitenfehler.
+    const unitE = !e.ed && !e.own ? examUnitOnly(e, env && env.w && env.w[e.a]) : false, qUnit = e.t === 'q' && !!unitE;
+    const kind = e.t === 'q' && e.a && d.p[e.a] === 0 ? 'f' : qFull || qMiss || soft(e) ? 'r' : qUnit ? 'f' : e.t;
+    // Weich gewertet steht der Haken, aber mit der Anmerkung zur Einheit (Lehrkraft, 26.12.2026).
+    const softNote = kind === 'r' && soft(e) ? (unitE === 2 ? 'Einheit: ' + ((/([a-zA-Zäµ°€%]+[²³]?)\s*$/.exec(e.c || '') || [])[1] || '') : 'Einheit fehlt') : '';
+    let label = softNote ? '✓  ' + softNote : markLabel(Object.assign({}, e, { t: kind })), cc = e.c, cc2 = '';
     // Ein Haken, der schon fast an derselben Stelle steht (doppelt gesetzt), wird nicht noch einmal gezeichnet (Wunsch der Lehrkraft, 21.12.2026).
     const ok = kind !== 'q' && !e.miss && !(kind === 'f' || kind === 'ff');
     // Kein Zeichen wird weggelassen, auch kein doppelt gesetzter Haken: Es rückt neben das erste (Wunsch der Lehrkraft, 23.12.2026).
@@ -5996,6 +6007,7 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
     if (e.miss && cc) { handText(ctx, cc, x, y, s, 90 + i); return; }   // „4c fehlt“ ohne f
     if (kind === 'f' || kind === 'ff') { const x2 = handText(ctx, kind, x, y, s, 70 + i); if (cc) handText(ctx, cc, x2 + s * 0.3, y, s, 90 + i);
       if (cc2) { handText(ctx, cc2, x2 + s * 0.3, y + s * 0.92, s, 91 + i); boxes.push({ x, y: y + s * 0.12, w: wide, h: s }); } return; }
+    if (softNote && g['✓'] && g['✓'].length) { const x2 = handText(ctx, '✓', x, y, s, 70 + i); handText(ctx, softNote, x2 + s * 0.3, y, s, 90 + i); return; }
     if (g['✓'] && g['✓'].length) { handText(ctx, '✓', x, y, s, 70 + i); return; }
     ctx.save(); ctx.strokeStyle = HAND_INK; ctx.lineWidth = s * 0.07; ctx.lineCap = ctx.lineJoin = 'round';   // Ersatz-Haken
     ctx.beginPath(); ctx.moveTo(x, y - s * 0.28); ctx.lineTo(x + s * 0.18, y); ctx.lineTo(x + s * 0.55, y - s * 0.62); ctx.stroke(); ctx.restore();
