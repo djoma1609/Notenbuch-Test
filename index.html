@@ -5802,8 +5802,9 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
     const unitE = !e.ed && !e.own ? examUnitOnly(e, env && env.w && env.w[e.a]) : false, qUnit = e.t === 'q' && !!unitE;
     const kind = e.t === 'q' && e.a && d.p[e.a] === 0 ? 'f' : qFull || qMiss || soft(e) ? 'r' : qUnit ? 'f' : e.t;
     // Halber Punkt (mittel, richtige Zahl mit fehlender oder falscher Einheit): durchgestrichener Haken statt f, die Berichtigung
-    // steht daneben (Lehrkraft, 28.12.2026). Gab es für die Aufgabe gar keinen Punkt, bleibt das f.
-    const half = kind === 'f' && !e.miss && !!unitE && !!env && examLevelOf(env.cfg || {}, e.a) === 'm' && d.p[e.a] > 0, sign = half ? '✓' : kind;
+    // steht daneben (Lehrkraft, 28.12.2026). Nur wenn die Aufgabe bei mittel auch
+    // wirklich mehr Punkte hat als bei hart: Zeichen und Punkte müssen zusammenpassen, sonst bleibt das f.
+    const lv3 = (env && env.l && env.l[e.a]) || [], half = kind === 'f' && !e.miss && !!unitE && !!env && examLevelOf(env.cfg || {}, e.a) === 'm' && lv3[1] > lv3[0] && d.p[e.a] > 0, sign = half ? '✓' : kind;
     // Weich gewertet steht der Haken, aber mit der Anmerkung zur Einheit (Lehrkraft, 26.12.2026).
     // Die Berichtigung steht in allen Fällen dabei (Lehrkraft, 28.12.2026): „Einheit fehlt: m²“ bzw. „Einheit falsch: m²“.
     const softUnit = (/\d\s*([a-zA-Zäµ°€%]+[²³]?)\s*$/.exec(e.c || '') || [])[1] || '';
@@ -7426,7 +7427,7 @@ function examDialog(cls, tab, st, col) {
     const pk = () => pages[idx].key;
     const paintOnly = () => {
       const img = imgs[idx]; if (!img || !img.naturalWidth) return;
-      scanDraw(fc, img, +((getCell(tab, st.id, pk().replace(':d:', ':r:')) || {}).v || 0)); examStamp(fc, ex, d, pk(), grade(), { cfg: col, w: k && k.w });
+      scanDraw(fc, img, +((getCell(tab, st.id, pk().replace(':d:', ':r:')) || {}).v || 0)); examStamp(fc, ex, d, pk(), grade(), { cfg: col, w: k && k.w, l: k && k.l });
     };
     let drawHits = () => {};
     fc.paint = () => { paintOnly(); drawHits(); syncB(); };
@@ -7668,7 +7669,7 @@ function examDialog(cls, tab, st, col) {
     const layer = h('div', { class: 'exlayer' });
     const img = new Image(); imgs[i] = img;
     let url = null;
-    const paintOnly = () => { scanDraw(cv, img, +((getCell(tab, st.id, p.key.replace(':d:', ':r:')) || {}).v || 0)); examStamp(cv, ex, d, p.key, grade(), { cfg: col, w: k && k.w }); };
+    const paintOnly = () => { scanDraw(cv, img, +((getCell(tab, st.id, p.key.replace(':d:', ':r:')) || {}).v || 0)); examStamp(cv, ex, d, p.key, grade(), { cfg: col, w: k && k.w, l: k && k.l }); };
     const drawHits = hitLayer(cv, layer, p.key, paintOnly);
     cv.paint = () => { if (!img.naturalWidth) return; paintOnly(); drawHits(); };
     cv.free = () => { if (url) URL.revokeObjectURL(url); };
