@@ -5487,7 +5487,9 @@ const examUnitOnly = (e, why) => {
   const w = String(why || ''), U = n[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), N = n[1].replace(/[.,]/g, '\\$&'), Z = '(^|[^\\d,.])' + N + '(?![\\d]|[.,]\\d)';
   const reU = new RegExp('(?:(\\d[\\d.,]*)\\s*|(?:^|[\\s(]))(?:mm|cm|dm|m|km|mg|g|kg|t|ml|l|a|ha|s|min|h|ct)[²³]?\\s+statt\\s+(?:\\d[\\d.,]*\\s*)?' + U + '(?![\\wäöü²³])', 'i');
   const reE = /einheit\S*\s+(ist\s+)?falsch|falsche[rn]?\s+einheit/gi;
-  if (new RegExp(Z + '\\s+(ist\\s+)?(richtig|stimmt|korrekt)(?!\\s+nicht)', 'i').test(w)) { const wu = reU.exec(w); if ((wu && !wu[1]) || (wu && wu[1] === n[1]) || w.replace(reE, '') !== w) return 2; }
+  // Auch „Zahl richtig“ / „die Zahl stimmt“ bestätigt. Nennt die Begründung nur die Einheit („m statt m²“) und sonst nichts Falsches, gilt die Zahl ebenfalls als richtig.
+  const bad = /falsch|stimmt\s+nicht|nicht\s+richtig|\d\s*statt\s+\d/i.test(w.replace(reE, '')) || /und\s+einheit\S*\s+(ist\s+)?falsch/i.test(w);
+  if (new RegExp(Z + '\\s+(ist\\s+)?(richtig|stimmt|korrekt)(?!\\s+nicht)', 'i').test(w) || /zahl(enwert)?\s+(ist\s+)?(richtig|stimmt|korrekt)(?!\s+nicht)/i.test(w) || !bad) { const wu = reU.exec(w); if ((wu && !wu[1]) || (wu && wu[1] === n[1]) || w.replace(reE, '') !== w) return 2; }
   for (const p of w.split(/\.\s|;\s|\s[–·]\s/)) { const wu = reU.exec(p); if (wu && wu[1] === n[1] && !/falsch|stimmt\s+nicht|nicht\s+richtig/i.test(p.replace(reE, ''))) return 2; }
   const no = '(?:(?!falsch|statt)[^.;()·])';
   return new RegExp(Z + '\\s+(steh\\S*\\s+)?ohne\\s+einheit(?!\\s+(ist\\s+)?falsch)', 'i').test(w)
