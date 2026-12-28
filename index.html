@@ -6019,7 +6019,7 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
     groups.forEach(list => {   // eine Aufgabe mit allen Teilaufgaben hat ein gemeinsames Feld in ihrer Kopfzeile
       const here = list.map(t => (d.pos || {})[t.id]).filter(p => p && p.pg === pageKey);
       if (!here.length) return;
-      const top = Math.min(...here.map(p => p.y)) * cv.height + size * 0.3; let above = blanks.filter(f => f.y < top && top - f.y < cv.height * 0.13);
+      const top = Math.min(...here.map(p => p.y)) * cv.height + size * 0.3; let above = blanks.filter(f => f.y < top && top - f.y < cv.height * 0.16);   // die Stelle der Korrektur liegt oft erst bei der Antwort, ein Stück unter der Kopfzeile
       // Regel (Lehrkraft, 28.12.2026): Punkte stehen nur im Feld der Kopfzeile. Liegt die Stelle der Korrektur über der Kopfzeile ihrer
       // Aufgabe, gilt das nächste Feld darunter – nie eine Schreiblinie der Aufgabe davor.
       if (!above.length) { const under = blanks.filter(f => f.y >= top && f.y - top < cv.height * 0.12 && !sums.has(f)); if (under.length) { const hi = Math.min(...under.map(f => f.y)); above = under.filter(f => f.y - hi < cv.height * 0.012); } }
