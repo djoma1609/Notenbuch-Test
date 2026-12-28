@@ -5135,6 +5135,9 @@ function handText(ctx, text, x, y, size, seed, glyphs) {
         ctx.stroke();
       }
       x += v.w * size * 0.92;
+    } else if (tok === '✓') {   // derselbe Ersatz-Haken wie in examStamp
+      ctx.lineWidth = size * 0.07; ctx.beginPath(); ctx.moveTo(x, y - size * 0.28); ctx.lineTo(x + size * 0.18, y); ctx.lineTo(x + size * 0.55, y - size * 0.62); ctx.stroke(); ctx.lineWidth = size * 0.05;
+      x += size * 0.6;
     } else {   // Zeichen noch nicht geschrieben: Ersatzschrift
       ctx.font = 'italic ' + Math.round(size * 0.62) + 'px "Bradley Hand", "Segoe Print", "Comic Sans MS", cursive';
       ctx.fillText(tok === '-' ? '−' : tok, x, y);
@@ -6017,7 +6020,7 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
     if (kind === 'q') { handText(ctx, '?', x, y, s, 70 + i); return; }   // ? = unklar
     if (e.miss && cc) { handText(ctx, cc, x, y, s, 90 + i); return; }   // „4c fehlt“ ohne f
     if (kind === 'f' || kind === 'ff') { const x2 = handText(ctx, sign, x, y, s, 70 + i);
-      if (half) { const hw = x2 - x; ctx.save(); ctx.strokeStyle = HAND_INK; ctx.lineWidth = s * 0.06; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x + hw * 0.4, y - s * 0.27); ctx.lineTo(x + hw * 0.98, y - s * 0.23); ctx.stroke(); ctx.restore(); }
+      if (half) { const hw = x2 - x; ctx.save(); ctx.strokeStyle = HAND_INK; ctx.lineWidth = s * 0.06; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x + hw * 0.36, y - s * 0.38); ctx.lineTo(x + hw * 1.02, y - s * 0.3); ctx.stroke(); ctx.restore(); }
       if (cc) handText(ctx, cc, x2 + s * 0.3, y, s, 90 + i);
       if (cc2) { handText(ctx, cc2, x2 + s * 0.3, y + s * 0.92, s, 91 + i); boxes.push({ x, y: y + s * 0.12, w: wide, h: s }); } return; }
     if (softNote) handText(ctx, softNote, x + s * 0.95, y, s, 90 + i);   // Haken mit Anmerkung zur Einheit
