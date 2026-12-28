@@ -5256,6 +5256,14 @@ function lineRun(map, x0, x1, yc, r) {
   }
   return [best, by];
 }
+/* Scans liegen oft leicht schief: Eine Schreiblinie steigt oder fällt über die Spalte um einige Punkte. Höhe der Linie an der Stelle x. */
+function lineNear(map, ly, x) { const r = lineRun(map, x - 44, x + 44, ly, 8); return r[0] >= 30 ? r[1] : ly; }
+/* Anteil Schrift im Streifen über einer Schreiblinie (von top bis knapp über die Linie); die Linie selbst zählt auch bei schiefem Scan nicht mit. */
+function overLine(map, x0, x1, top, ly, cut) {
+  let n = 0, a = 0;
+  for (let x = x0; x < x1; x += 40) { const xe = Math.min(x1, x + 40), yl = lineNear(map, ly, (x + xe) / 2) - cut; if (yl <= top) continue; n += map.share(x, top, xe, yl) * (xe - x) * (yl - top); a += (xe - x) * (yl - top); }
+  return a ? n / a : 0;
+}
 /* Die unterste Schreibzeile eines Kastens steht auf dem Kastenrand (keine eigene Schreiblinie). Gibt seine Höhe an dieser Spalte, sonst null. */
 function baseLine(map, x0, x1, last, dd, end) {
   answerBlanks(map); const ys = [];
@@ -5688,7 +5696,7 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
       const top1 = q => (q.raw[0] === 1 ? 1 : 0);   // einzelner Strich ganz oben: unterstrichene Überschrift
       const pick = q => (q && q.dd && o.gt === 1 && q.st.length - top1(q) > 1 ? { dd: q.dd, st: [q.st.slice(top1(q)).flat()], raw: q.raw.slice(top1(q)) } : q && q.dd && q.st.length >= o.gt ? { dd: q.dd, st: q.st.slice(-o.gt), raw: q.raw.slice(-o.gt) } : null);
       let S = pick(stacksOf(o.cell, box)), far = !!o.sw || !!o.low;   // far: Die Stelle der KI gilt nicht (andere Spalte, außerhalb)
-      const inkOn = (c, st, dd) => st.filter(ly => map.share(c[0] + 6, ly - dd * 0.75, c[1] - 6, ly - 3) > 0.01);
+      const inkOn = (c, st, dd) => st.filter(ly => overLine(map, c[0] + 6, c[1] - 6, ly - dd * 0.75, ly, 3) > 0.01);
       // Beide Spalten eines Kastens haben gleich viele Schreibzeilen. Weicht eine ab (Linie unter dichter Schrift nicht erkannt),
       // ist die Zuordnung unsicher: Dann bleibt das Zeichen, wo die KI es gesetzt hat.
       const ax2 = (o.cell[0] + o.cell[1]) / 2 < W / 2 ? W * 0.73 : W * 0.27, c2 = tableCell(map, ax2, yq - s0 * 0.3, s0) || tableCell(map, ax2, yq - s0 * 1.5, s0), S2 = c2 && c2[1] - c2[0] < W * 0.6 ? pick(stacksOf(c2, box)) : null;
@@ -5746,8 +5754,8 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
         q.o.row2 = list.some(p => p !== q && p.ly === ly && p.o.e.t === 'r' && !EXAM_OFF.has(p.o.e));   // in dieser Zeile steht schon ein Haken
         // Ende des Geschriebenen in dieser Zeile: nur der untere Teil der Zeile zählt, Unterlängen der Zeile darüber nicht.
         let end = -1, xr = c[1] - 6;
-        for (let x = xr; x > c[1] - 22; x -= 4) if (map.share(x - 4, ly - q.dd * 0.45, x, ly - 3) < 0.02) { xr = x; break; }   // schräger Kastenrand ist keine Schrift
-        for (let x = xr; x > c[0] + 6; x -= 4) if (map.share(x - 4, ly - q.dd * 0.45, x, ly - 3) > 0.06) { end = x; break; }
+        for (let x = xr; x > c[1] - 22; x -= 4) if (overLine(map, x - 4, x, ly - q.dd * 0.45, ly, 3) < 0.02) { xr = x; break; }   // schräger Kastenrand ist keine Schrift
+        for (let x = xr; x > c[0] + 6; x -= 4) if (overLine(map, x - 4, x, ly - q.dd * 0.45, ly, 3) > 0.06) { end = x; break; }
         const own = q.inR && !q.far && q.o.px > c[0] && q.o.px < c[1];   // die KI hat die Stelle in dieser Zeile selbst gewählt
         const wx = own ? q.o.px : end < 0 ? c[0] + s0 : Math.min(end + s0 * 0.4, c[1] - s0);
         q.o.ft = { ly, dd: q.dd, rows: q.want, box: q.box, wx, end, own };
@@ -5806,7 +5814,7 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
       // Die Schreiblinien der Nachbarspalte liegen oft etwas versetzt: Eine Berichtigung dort steht auf deren Linie, nicht quer hindurch.
       const nbL = nb ? writeLines(map, nb[0], nb[1], ft.box[0], ft.box[1]) : [], cross = sz => nbL.some(l => l > ft.ly - 3 - sz * 0.62 && l < ft.ly - 3 + sz * 0.02);
       // Die Schreiblinie selbst ist keine Schrift – auch nicht, wenn sie blass oder schief im Scan liegt: Der Streifen endet knapp über ihr.
-      const inkAt = (x, yy, w, sz) => { const ln = ft.rows.concat(nbL).find(l => Math.abs(l - (yy + 3)) < 6), a = yy - sz * 0.72, b = ln == null ? yy + sz * 0.1 : Math.min(yy + sz * 0.1, ln - 3);
+      const inkAt = (x, yy, w, sz) => { const ln = ft.rows.concat(nbL).find(l => Math.abs(l - (yy + 3)) < 6), a = yy - sz * 0.72, b = ln == null ? yy + sz * 0.1 : Math.min(yy + sz * 0.1, Math.min(lineNear(map, ln, x), lineNear(map, ln, x + w)) - 3);
         if (gap && x < gap[1] && x + w > gap[0]) return Math.max(gap[0] - x > 3 ? inkRows(x, a, gap[0], b) : 0, x + w - gap[1] > 3 ? inkRows(gap[1], a, x + w, b) : 0);
         return inkRows(x, a, x + w, b); };
       const hitB = (x, yy, w, sz) => boxes.some(r => x < r.x + r.w + sz * 0.12 && x + w + sz * 0.12 > r.x && yy - sz * 0.6 < r.y + r.h - 4 && yy + sz * 0.05 > r.y + 4);
@@ -5815,7 +5823,7 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
         return best == null ? null : { x: best, y: yy, c: 0, s: sz, w }; };
       const y0f = ft.ly - 3, below = [], k0 = ft.rows.indexOf(ft.ly);
       for (let j = k0 + 1; k0 >= 0 && j < ft.rows.length && j <= k0 + 2; j++) {   // leere Zeilen direkt unter der Antwort, in derselben Teilaufgabe
-        const l = ft.rows[j]; if (l > ft.box[1] - 4 || map.share(cell[0] + 6, l - ft.dd * 0.45, cell[1] - 6, l - 3) > 0.008) break; below.push(l - 3); }
+        const l = ft.rows[j]; if (l > ft.box[1] - 4 || overLine(map, cell[0] + 6, cell[1] - 6, l - ft.dd * 0.45, l, 3) > 0.008) break; below.push(l - 3); }
       const txt = (kind === 'f' || kind === 'ff') && cc && !e.miss, tries = [];
       const seq = (t, list) => list.forEach(([m, fs]) => fs.forEach(f => tries.push([t, f, m])));
       const big = [1, 0.9], sm = [0.8], nearBy = [['a1', big], ['b', big], ['a1', sm], ['a2', big]], farOff = [['c', big], ['b', sm], ['a2', sm], ['c', sm]];
