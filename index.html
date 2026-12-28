@@ -5243,6 +5243,19 @@ function writeLines(map, x0, x1, y0, y1) {
   });
   return cl.filter(q => q.a >= x0 - tol && q.b <= x1 + tol && q.b - q.a > (x1 - x0) * 0.4).map(q => q.y).sort((a, b) => a - b);
 }
+/* Längstes waagerechtes Stück Linie in einem Streifen um yc (Lücken bis 2 Punkte). Eine Schreiblinie ist auch dann noch
+   über ein langes Stück zu sehen, wenn sie blass ist oder Schülerschrift darauf steht; Schrift und Druck ergeben nur kurze Stücke. */
+function lineRun(map, x0, x1, yc, r) {
+  const { W, H, m } = map; let best = 0, by = yc;
+  for (let y = Math.max(0, Math.round(yc - r)); y <= Math.min(H - 1, yc + r); y++) {
+    let run = 0, gap = 0;
+    for (let x = Math.max(0, Math.round(x0 + 4)); x < Math.min(W, x1 - 4); x++) {
+      if (m[y * W + x]) { run += gap + 1; gap = 0; if (run > best) { best = run; by = y; } }
+      else if (run && ++gap > 2) { run = 0; gap = 0; }
+    }
+  }
+  return [best, by];
+}
 /* Die unterste Schreibzeile eines Kastens steht auf dem Kastenrand (keine eigene Schreiblinie). Gibt seine Höhe an dieser Spalte, sonst null. */
 function baseLine(map, x0, x1, last, dd, end) {
   answerBlanks(map); const ys = [];
@@ -5438,6 +5451,7 @@ function pointBlanks(map) {
       const mid = (a + L / 2) / W; if (!((mid > 0.3 && mid < 0.48) || (mid > 0.7 && mid < 0.93))) continue;   // Punktefelder stehen rechts in der Kopfzeile
       if (share(a, y - H * 0.012, end, y - 4) > 0.04 || share(a, y + 6, end, y + H * 0.007) > 0.06) continue;
       if (share(a - W * 0.09, y - H * 0.011, a - 6, y - 3) > 0.02) continue;   // Antwortlücken haben direkt davor Text, das Punktefeld nicht
+      if (share(a - W * 0.09, y - 2, a - 6, y + 3) > 0.1) continue;   // links läuft die Linie weiter: Rest einer Schreiblinie, kein Punktefeld
       const r = share(end + 4, y - H * 0.011, end + W * 0.045, y);
       if (r < 0.04 || r > 0.4) continue;
       if (!out.some(f => Math.abs(f.y - y) < 10 && a < f.x + f.w && end > f.x)) out.push({ x: a, y, w: L });
@@ -5447,13 +5461,16 @@ function pointBlanks(map) {
 }
 const markLabel = e => e.t === 'q' ? '?' : e.miss && e.c ? e.c : (e.t === 'f' || e.t === 'ff') ? e.t + (e.c ? '  ' + e.c : '') : '';
 /* Eine Antwort, ein Zeichen (Wunsch der Lehrkraft, 27.12.2026): Haken und f stehen nie zugleich bei derselben Antwort.
-   Fehlt nur die Einheit, entscheidet die Strenge: hart und mittel f, weich Haken. */
+   Fehlt nur die Einheit oder ist bei richtiger Zahl nur die Einheit falsch, entscheidet die Strenge: hart und mittel f, weich Haken. */
 const EXAM_OFF = new WeakMap();   // Zeichen, das nicht gezeichnet wird → Zeichen, das an seiner Stelle steht
 const examUnitOnly = (e, why) => {
   const c = String(e.c || ''); if (e.t !== 'f') return false;
   if (/einheit(en)?\s+fehl|ohne\s+einheit/i.test(c)) return true;
-  const n = /^\s*(\d[\d.,]*)\s*[a-zA-Zäµ°€%]+[²³]?\s*$/.exec(c);
+  const n = /^\s*(\d[\d.,]*)\s*([a-zA-Zäµ°€%]+[²³]?)\s*$/.exec(c);
   if (!n) return false;
+  // Zahl richtig, Einheit falsch („m statt m²“) zählt wie eine fehlende Einheit (Lehrkraft, 28.12.2026) – nicht, wenn auch die Zahl falsch ist.
+  const wu = new RegExp('(?:(\\d[\\d.,]*)\\s*)?(?:^|[\\s(])(?:mm|cm|dm|m|km|mg|g|kg|t|ml|l|a|ha|s|min|h|ct)[²³]?\\s+statt\\s+(?:(\\d[\\d.,]*)\\s*)?' + n[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\wäöü²³])', 'i').exec(String(why || ''));
+  if (wu && (!wu[1] || wu[1] === n[1]) && (!wu[2] || wu[2] === n[1])) return true;
   const z = '(^|[^\\d,.])' + n[1].replace(/[.,]/g, '\\$&') + '(?![\\d]|[.,]\\d)', w = String(why || ''), no = '(?:(?!falsch|statt)[^.;()·])';
   return new RegExp(z + '\\s+(steh\\S*\\s+)?ohne\\s+einheit(?!\\s+(ist\\s+)?falsch)', 'i').test(w)
     || new RegExp(z + no + '{0,24}?(fehl\\S*\\s+(nur\\s+)?(die\\s+)?einheit|einheit\\S*' + no + '{0,16}?fehl)', 'i').test(w)
@@ -5636,7 +5653,19 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
       const k = Math.round(cell[0] / 20) + ':' + Math.round(box[0]); if (map.stk[k]) return map.stk[k];
       const ys = writeLines(map, cell[0], cell[1], box[0], box[1]).map(y => ({ y }));
       ys.sort((a, b) => a.y - b.y);
-      const ds = ys.slice(1).map((v, i) => v.y - ys[i].y).filter(v => v > H * 0.012 && v < H * 0.04).sort((a, b) => a - b), dd = ds.length ? ds[ds.length >> 1] : 0, st = [];
+      const ds = ys.slice(1).map((v, i) => v.y - ys[i].y).filter(v => v > H * 0.012 && v < H * 0.04).sort((a, b) => a - b), st = [];
+      let dd = ds.length ? ds[ds.length >> 1] : 0; if (dd) map.ddAny = map.ddAny || dd; else dd = map.ddAny || 0;
+      // Regel (Lehrkraft, 28.12.2026): Eine beschriebene Zeile bleibt eine Antwortzeile, auch wenn ihre Linie blass ist oder unter der
+      // Schrift liegt. Im Zeilenabstand über und unter jeder gefundenen Linie nachsehen, ob dort ein langes Stück Linie steht.
+      if (dd) for (let turn = 0, add = true; add && turn < 12; turn++) {
+        add = false;
+        ys.slice().forEach(v => [v.y - dd, v.y + dd].forEach(c => {
+          if (c <= box[0] + dd * 0.3 || c >= box[1] - 4 || ys.some(u => Math.abs(u.y - c) < dd * 0.4)) return;
+          const r = lineRun(map, cell[0], cell[1], c, 5);
+          if (r[0] >= W * 0.075) { ys.push({ y: r[1] }); add = true; }
+        }));
+        ys.sort((a, b) => a.y - b.y);
+      }
       if (dd) ys.forEach(v => { const q = st[st.length - 1]; if (q && v.y - q[q.length - 1] < dd * 1.5) q.push(v.y); else st.push([v.y]); });
       // Ein Strich des Schülers dicht über einer Schreiblinie (Durchgestrichenes) ist keine eigene Zeile: von unten nach oben im Zeilenabstand zählen.
       const fit = st.map(q => q.reduceRight((keep, y) => (keep.length && keep[0] - y < dd * 0.75 ? keep : [y, ...keep]), []));
@@ -5746,7 +5775,10 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
     // Bei voller Punktzahl ist nichts mehr unklar: Haken (jede Antwort bekommt ihr Zeichen, Wunsch der Lehrkraft 23.12.2026).
     const qTask = e.t === 'q' && e.a ? ex.tasks.find(t => t.id === e.a) : null;
     const qFull = qTask && d.p[e.a] != null && d.p[e.a] >= examTaskMax(ex, qTask, LV0 ? ((d.lv || {})[e.a] == null ? LV0.length - 1 : d.lv[e.a]) : null);
-    const kind = e.t === 'q' && e.a && d.p[e.a] === 0 ? 'f' : qFull || soft(e) ? 'r' : e.t;
+    // Regel (Lehrkraft, 28.12.2026): Ein „?“ steht nur, wenn die Antwort selbst unklar ist. Gibt es Punkte und fehlt laut Hinweis nur
+    // etwas daneben (Rechnung, Antwortsatz), ist die Antwort richtig: Haken.
+    const qMiss = e.t === 'q' && !!e.a && d.p[e.a] > 0 && !e.ed && !e.own && /fehlt/i.test(e.c || '');
+    const kind = e.t === 'q' && e.a && d.p[e.a] === 0 ? 'f' : qFull || qMiss || soft(e) ? 'r' : e.t;
     let label = markLabel(Object.assign({}, e, { t: kind })), cc = e.c, cc2 = '';
     // Ein Haken, der schon fast an derselben Stelle steht (doppelt gesetzt), wird nicht noch einmal gezeichnet (Wunsch der Lehrkraft, 21.12.2026).
     const ok = kind !== 'q' && !e.miss && !(kind === 'f' || kind === 'ff');
@@ -5966,7 +5998,10 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
     groups.forEach(list => {   // eine Aufgabe mit allen Teilaufgaben hat ein gemeinsames Feld in ihrer Kopfzeile
       const here = list.map(t => (d.pos || {})[t.id]).filter(p => p && p.pg === pageKey);
       if (!here.length) return;
-      const top = Math.min(...here.map(p => p.y)) * cv.height + size * 0.3, above = blanks.filter(f => f.y < top && top - f.y < cv.height * 0.13);
+      const top = Math.min(...here.map(p => p.y)) * cv.height + size * 0.3; let above = blanks.filter(f => f.y < top && top - f.y < cv.height * 0.13);
+      // Regel (Lehrkraft, 28.12.2026): Punkte stehen nur im Feld der Kopfzeile. Liegt die Stelle der Korrektur über der Kopfzeile ihrer
+      // Aufgabe, gilt das nächste Feld darunter – nie eine Schreiblinie der Aufgabe davor.
+      if (!above.length) { const under = blanks.filter(f => f.y >= top && f.y - top < cv.height * 0.12 && !sums.has(f)); if (under.length) { const hi = Math.min(...under.map(f => f.y)); above = under.filter(f => f.y - hi < cv.height * 0.012); } }
       if (!above.length) return;
       const low = Math.max(...above.map(f => f.y)), row = above.filter(f => low - f.y < cv.height * 0.012);
       const lv = LV ? ((d.lv || {})[list[0].id] == null ? LV.length - 1 : d.lv[list[0].id]) : 0;
@@ -6123,7 +6158,7 @@ const EXAM_SYSTEM = `Du hilfst einer Lehrkraft beim Korrigieren einer schriftlic
 - Rechtschreibung: jedes sicher falsch geschriebene Wort der Schülerantworten (nicht den gedruckten Text) mit x = linker Anfang des Wortes, y = Grundlinie, w = Breite des Wortes, h = Höhe der Kleinbuchstaben samt Oberlängen, „falsch“ wie geschrieben, „richtig“ als ganzes Wort. Miss jedes Wort einzeln: y ist die Schreiblinie, auf der genau dieses Wort steht – nie eine Zeile tiefer auf gedrucktem Text –, x und w umfassen nur dieses eine Wort, nicht das Wort davor. Reihenfolge wie auf dem Blatt. Auch Groß-/Kleinschreibung, fehlende Buchstaben, ss/ß, Getrennt-/Zusammenschreibung. Unleserliche Wörter weglassen. Jedes falsche Wort genau einmal eintragen. Rechtschreibung ändert die Punkte nicht, außer der Erwartungshorizont sagt es.
 - War eine Rechnung verlangt, gibt es die Punkte für Rechenweg und Zwischenschritte (z. B. Umwandeln) nur, wenn sie auf dem Blatt zu sehen sind – auch bei richtigem Ergebnis und auch bei „weich“. Das Ergebnis selbst zählt trotzdem.
 - Steht in der Musterlösung oder im Erwartungshorizont die Punktevergabe schon Schritt für Schritt (z. B. „Rechnung 1 Punkt, Ergebnis 1 Punkt“), zählt jeder Punkt nur, wenn dieser Schritt auf dem Blatt zu sehen ist. Die Rechnung muss dann dastehen, auch wenn die Aufgabenstellung nicht ausdrücklich verlangt, sie aufzuschreiben.
-- Einheit fehlt: Ist das Ergebnis eine Größe mit Einheit, stimmt die Zahl, aber die Einheit fehlt (z. B. „32“ statt 32 m²), gilt für den Ergebnispunkt: „hart“ 0 (falsch), „mittel“ ein halber Punkt, „weich“ der volle Ergebnispunkt. In allen drei Fällen an dieser Stelle kein Haken, sondern ein „f“ mit der Anmerkung „Einheit fehlt“ (nicht bloß das richtige Ergebnis wiederholen); die App zeigt daraus bei „hart“ und „mittel“ das f, bei „weich“ einen Haken. Steht die Einheit nur im Antwortsatz, reicht das. Eine falsche Einheit oder ein falsch geschriebenes Ergebnis (z. B. „1,350 g“ statt 1,350 kg) zählt in allen drei Werten nicht.
+- Einheit fehlt: Ist das Ergebnis eine Größe mit Einheit, stimmt die Zahl, aber die Einheit fehlt (z. B. „32“ statt 32 m²), gilt für den Ergebnispunkt: „hart“ 0 (falsch), „mittel“ ein halber Punkt, „weich“ der volle Ergebnispunkt. In allen drei Fällen an dieser Stelle kein Haken, sondern ein „f“ mit der Anmerkung „Einheit fehlt“ (nicht bloß das richtige Ergebnis wiederholen); die App zeigt daraus bei „hart“ und „mittel“ das f, bei „weich“ einen Haken. Steht die Einheit nur im Antwortsatz, reicht das. Stimmt die Zahl, aber die Einheit ist falsch (z. B. „32 m“ statt 32 m²), gilt dasselbe: „hart“ 0, „mittel“ ein halber Punkt, „weich“ der volle Ergebnispunkt, f mit der richtigen Einheit. Ein falsch geschriebenes Ergebnis (falsches Komma, z. B. „1,350 g“ statt 1,350 kg) zählt in allen drei Werten nicht. Ein „?“ nur setzen, wenn die Antwort selbst nicht zu lesen oder nicht zu deuten ist – nie, weil Rechnung oder Antwortsatz fehlen: Dann bekommt die richtige Antwort ihren Haken und das Fehlende ein eigenes f.
 - Kurze Rechnung mit genau einem Ergebnis (ein Schritt plus, minus, mal oder geteilt): nur das richtige Ergebnis zählt, auch bei „weich“ keine Teilpunkte und kein Folgefehler. Sieht die Erwartung einen eigenen Punkt für die Rechnung vor, bleibt er für die richtig hingeschriebene Rechnung. Folgefehler gibt es nur bei längeren Rechenwegen; Umwandeln und Rechnen gilt als längerer Weg.
 - Nur abgeschrieben ist kein Rechenweg: Wird die Aufgabe nur abgeschrieben (z. B. „2 kg − 400 g“) und nicht wirklich umgewandelt oder gerechnet, gibt es dafür keine Punkte, auch nicht bei „mittel“ und „weich“ und auch keinen halben Punkt. Einen Punkt für das Umwandeln gibt es nur, wenn die Erwartung ihn nennt und die Umwandlung dasteht (z. B. 2000 g).
 - Falsch gesetztes Komma oder Punkt macht das Ergebnis falsch (z. B. „2,50 m“ statt 250 m, „1,350 g“ statt 1,350 kg): in allen drei Werten kein Punkt, nicht als „so gemeint“ werten.
