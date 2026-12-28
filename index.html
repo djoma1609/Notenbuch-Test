@@ -648,12 +648,11 @@ html, body, * { scrollbar-width: none; }   /* Bildlaufleisten nirgends zeigen �
 .exhit { position: absolute; pointer-events: auto; touch-action: none; cursor: grab; border-radius: 6px; border: 1.5px dashed transparent; }
 .exhit:hover { border-color: rgba(200, 16, 46, .35); }
 .exhit.sel { border-color: #c8102e; background: rgba(200, 16, 46, .06); }
-.exgrip { position: absolute; pointer-events: auto; touch-action: none; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #fff; border: 2px solid #c8102e; cursor: ew-resize; box-shadow: 0 1px 3px rgba(0,0,0,.25); z-index: 2; }
-@media (pointer: coarse) { .exgrip { width: 30px; height: 30px; margin: -15px 0 0 -15px; } }
-.extool { position: absolute; pointer-events: auto; display: flex; gap: 4px; transform: translate(6px, -100%); background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 3px; box-shadow: 0 2px 8px rgba(0,0,0,.18); z-index: 2; }
+.exgrip { position: absolute; pointer-events: auto; touch-action: none; box-sizing: border-box; width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 2px solid #c8102e; cursor: ew-resize; box-shadow: 0 1px 3px rgba(0,0,0,.25); z-index: 2; }
+@media (pointer: coarse) { .exgrip { width: 30px; height: 30px; } }
+.exlayer.drag .exgrip, .exlayer.drag .extool { opacity: 0; }   /* beim Ziehen ist nur das Zeichen zu sehen */
+.extool { position: absolute; pointer-events: auto; display: flex; gap: 4px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 3px; box-shadow: 0 2px 8px rgba(0,0,0,.18); z-index: 2; }
 .extool button { min-width: 36px; height: 36px; }
-.extool.flip { transform: translate(calc(-100% - 6px), -100%); }
-.extool.below { transform: translate(0, 6px); }
 .handgrid { display: grid; gap: 6px; }
 .handrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .handrow b { width: 2.6em; flex: none; text-align: center; }
@@ -7250,12 +7249,48 @@ function examDialog(cls, tab, st, col) {
   };
   // Vollbild (lange auf eine Seite drücken): mit dem Stift frei korrigieren, mit dem Finger scrollen.
   // Griffe über einer Seite: ziehen = verschieben, antippen = ✎ und Löschen direkt daneben.
+  // Leiste und Griffe stehen neben dem Zeichen, nie darauf (Wunsch der Lehrkraft, 28.12.2026): Aus mehreren Plätzen rundherum
+  // gewinnt der, der weder Zeichen noch berichtigtes Wort verdeckt, im Blatt bleibt und möglichst wenig Nachbarzeichen trifft.
+  const placeTools = (cv, it, items, tool, grips) => {
+    const W = cv.clientWidth || 300, H = cv.clientHeight || 420, px = i => [i.x * W, i.y * H, (i.x + i.w) * W, (i.y + i.h) * H];
+    const own = items.filter(i => i.ref === it.ref).map(px), rest = items.filter(i => i.ref !== it.ref).map(px), m = px(it);
+    const u = [Math.min(...own.map(o => o[0])), Math.min(...own.map(o => o[1])), Math.max(...own.map(o => o[2])), Math.max(...own.map(o => o[3]))];
+    const tw = tool.offsetWidth || (it.edit ? 90 : 50), th = tool.offsetHeight || 46, gs = grips.length ? grips[0].offsetWidth || 30 : 0, gap = 5;
+    const cut = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+    const out = a => Math.max(0, -a[0]) + Math.max(0, a[2] - W) + Math.max(0, -a[1]) + Math.max(0, a[3] - H);
+    const cost = a => own.reduce((s, o) => s + cut(a, o) * 100, 0) + rest.reduce((s, o) => s + cut(a, o), 0) + out(a) * 5000;
+    const inX = (x, w) => Math.max(2, Math.min(x, W - w - 2)), inY = (y, h) => Math.max(2, Math.min(y, H - h - 2));
+    const tools = [], pairs = [];
+    for (const r of own.length > 1 ? [m, u] : [m]) {
+      const cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2;
+      for (const [x, y] of [[r[2] + gap, r[1] - th], [r[2] + gap, cy - th / 2], [r[0] - gap - tw, r[1] - th], [r[0] - gap - tw, cy - th / 2],
+        [cx - tw / 2, r[1] - gap - th], [cx - tw / 2, r[1] - gap * 2 - gs - th], [cx - tw / 2, r[3] + gap], [cx - tw / 2, r[3] + gap * 2 + gs]]) {
+        const X = inX(x, tw), Y = inY(y, th); tools.push([X, Y, X + tw, Y + th]); }
+      if (gs) {
+        const half = Math.max((r[2] - r[0]) / 2, gs / 2 + 4), span = half * 2 + gs, l = inX(cx - half - gs / 2, span);
+        for (const y of [r[3] + gap, r[1] - gap - gs]) { const Y = inY(y, gs); pairs.push([[l, Y, l + gs, Y + gs], [l + span - gs, Y, l + span, Y + gs]]); }
+        const Y = inY(cy - gs / 2, gs); pairs.push([[r[0] - gap - gs, Y, r[0] - gap, Y + gs], [r[2] + gap, Y, r[2] + gap + gs, Y + gs]]);
+      }
+    }
+    let best = null, low = Infinity;
+    tools.forEach((t, i) => (pairs.length ? pairs : [[]]).forEach((p, j) => {
+      const c = cost(t) + p.reduce((s, g) => s + cost(g) + cut(g, t) * 100, 0) + i + j;
+      if (c < low) { low = c; best = [t, p]; } }));
+    tool.style.left = best[0][0].toFixed(1) + 'px'; tool.style.top = best[0][1].toFixed(1) + 'px';
+    grips.forEach((g, i) => { g.style.left = best[1][i][0].toFixed(1) + 'px'; g.style.top = best[1][i][1].toFixed(1) + 'px'; });
+  };
   const hitLayer = (cv, layer, pk, paintOnly) => {
-    let dragging = false, raf = 0;
+    let dragging = false, raf = 0, place = null;
+    const setDrag = v => { dragging = v; layer.classList.toggle('drag', v); };
+    // Zoom oder gedrehtes Gerät: Leiste und Griffe rücken mit
+    if (layer.sizeObs) layer.sizeObs.disconnect();
+    layer.follow = () => { if (place && !dragging) place(); };
+    if (window.ResizeObserver) { layer.sizeObs = new ResizeObserver(() => layer.follow()); layer.sizeObs.observe(cv); }
     return () => {
       if (dragging) return;
-      const pct = v => (v * 100).toFixed(2) + '%';
-      layer.replaceChildren(...itemsOn(pk, cv).flatMap(it => {
+      const pct = v => (v * 100).toFixed(2) + '%', items = itemsOn(pk, cv);
+      place = null;
+      layer.replaceChildren(...items.flatMap(it => {
         const isSel = sel === it.ref;
         const box = h('div', { class: 'exhit' + (isSel ? ' sel' : ''), style: 'left:' + pct(it.x) + ';top:' + pct(it.y) + ';width:' + pct(it.w) + ';height:' + pct(it.h) });
         box.addEventListener('pointerdown', ev => {
@@ -7267,6 +7302,7 @@ function examDialog(cls, tab, st, col) {
           dragging = true;
           const mv = e2 => {
             if (!moved && Math.hypot(e2.clientX - sx, e2.clientY - sy) < 6) return;
+            if (!moved) setDrag(true);
             moved = true;
             const dx = (e2.clientX - lx) / b.width, dy = (e2.clientY - ly) / b.height; lx = e2.clientX; ly = e2.clientY;
             it.move(dx, dy); it.x += dx; it.y += dy;
@@ -7275,43 +7311,39 @@ function examDialog(cls, tab, st, col) {
           };
           const up = () => {
             box.removeEventListener('pointermove', mv); box.removeEventListener('pointerup', up); box.removeEventListener('pointercancel', up);
-            dragging = false;
+            setDrag(false);
             if (moved) { changed(); return; }
             sel = sel === it.ref ? null : it.ref; paintPages();
           };
           box.addEventListener('pointermove', mv); box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
         });
         if (!isSel || it.sub) return [box];
-        // Leiste rechts neben der Anmerkung; reicht der Platz nicht, links davor, sonst darunter – nie über den Blattrand (Wunsch 09.12.2026)
-        const tw = (it.edit ? 84 : 44) / Math.max(1, cv.getBoundingClientRect().width || 300);
-        const where = it.x + it.w + tw <= 0.99 ? { cls: '', s: 'left:' + pct(it.x + it.w) + ';top:' + pct(it.y) }
-          : it.x - tw >= 0.01 ? { cls: ' flip', s: 'left:' + pct(it.x) + ';top:' + pct(it.y) }
-          : { cls: ' below', s: 'left:' + pct(Math.max(0.01, Math.min(it.x, 0.99 - tw))) + ';top:' + pct(it.y + it.h) };
-        const tool = h('div', { class: 'extool' + where.cls, style: where.s },
+        const tool = h('div', { class: 'extool' },
           it.edit ? iconBtn('pen', 'Ändern', async e => { e.stopPropagation(); await it.edit(); changed(); }) : null,
           iconBtn('trash', 'Entfernen', () => { it.del(); sel = null; changed(); }));
         tool.addEventListener('pointerdown', e => e.stopPropagation());
-        // Griffe links und rechts: ziehen = Schrift im festen Verhältnis größer oder kleiner
+        // Zwei Griffe: ziehen = Schrift im festen Verhältnis größer oder kleiner
         const grips = it.scale ? [-1, 1].map(side => {
-          const gp = h('div', { class: 'exgrip', title: 'Ziehen: größer oder kleiner', 'aria-label': 'Größe ändern',
-            style: 'left:' + pct(side < 0 ? Math.max(0.03, it.x) : Math.min(0.97, it.x + it.w)) + ';top:' + pct(it.y + it.h / 2) });   // am Blattrand nach innen rücken
+          const gp = h('div', { class: 'exgrip', title: 'Ziehen: größer oder kleiner', 'aria-label': 'Größe ändern' });
           gp.addEventListener('pointerdown', ev => {
             ev.preventDefault(); ev.stopPropagation();
             try { gp.setPointerCapture(ev.pointerId); } catch (x) {}
             const b = cv.getBoundingClientRect(), w0 = Math.max(8, it.w * b.width), sx = ev.clientX; let f = 1;
-            dragging = true;
+            setDrag(true);
             const mv = e2 => {
               const nf = Math.max(0.3, (w0 + side * (e2.clientX - sx)) / w0);
               it.scale(nf / f); f = nf;
               if (!raf) raf = requestAnimationFrame(() => { raf = 0; paintOnly(); });
             };
-            const up = () => { gp.removeEventListener('pointermove', mv); gp.removeEventListener('pointerup', up); gp.removeEventListener('pointercancel', up); dragging = false; changed(); };
+            const up = () => { gp.removeEventListener('pointermove', mv); gp.removeEventListener('pointerup', up); gp.removeEventListener('pointercancel', up); setDrag(false); changed(); };
             gp.addEventListener('pointermove', mv); gp.addEventListener('pointerup', up); gp.addEventListener('pointercancel', up);
           });
           return gp;
         }) : [];
+        place = () => placeTools(cv, it, items, tool, grips);
         return [box, tool, ...grips];
       }));
+      if (place) place();
     };
   };
   // Vollbild (lange auf eine Seite drücken): mit dem Stift frei korrigieren, Anmerkungen verschieben und ändern,
@@ -7409,6 +7441,7 @@ function examDialog(cls, tab, st, col) {
       if (cx == null) { const r = scroller.getBoundingClientRect(); cx = r.left + r.width / 2; cy = r.top + r.height / 2; }
       const [fx, fy] = anchor || blattAt(cx, cy);
       z = nz; fwrap.style.width = (z * 100) + '%'; fwrap.style.maxWidth = (1100 * z) + 'px';
+      if (flayer.follow) flayer.follow();
       const b = fwrap.getBoundingClientRect();
       scroller.scrollLeft += b.left + fx * b.width - cx; scroller.scrollTop += b.top + fy * b.height - cy;
       zoomNo.textContent = Math.round(z * 100) + ' %';
