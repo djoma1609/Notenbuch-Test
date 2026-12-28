@@ -5448,6 +5448,11 @@ function behindRow(map, r, s, hi) {
 function pointBlanks(map) {
   if (map.blanks) return map.blanks;
   const { W, H, m, share } = map, out = [];
+  // Der graue Kopfstreifen kommt im Scan oft gesprenkelt an. Als Schrift zählt deshalb nur, was auch in 3×3-Kästchen dicht ist.
+  const solid = (x0, y0, x1, y1) => { x0 = Math.max(0, Math.round(x0)); y0 = Math.max(0, Math.round(y0)); x1 = Math.min(W, Math.round(x1)); y1 = Math.min(H, Math.round(y1)); let n = 0, k = 0;
+    for (let y = y0; y + 3 <= y1; y += 3) for (let x = x0; x + 3 <= x1; x += 3) { let c = 0; for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) c += m[(y + j) * W + x + i] ? 1 : 0; n++; if (c > 4) k++; }
+    return n ? k / n : 0; };
+  const ink = (x0, y0, x1, y1, lim) => share(x0, y0, x1, y1) > lim && solid(x0, y0, x1, y1) > lim;
   for (let y = Math.round(H * 0.02); y < H * 0.98; y++) {
     let x0 = -1, gap = 0;
     for (let x = 0; x <= W; x++) {
@@ -5457,8 +5462,8 @@ function pointBlanks(map) {
       const end = x - gap + 1, L = end - x0, a = x0; x0 = -1; gap = 0;
       if (L < W * 0.028 || L > W * 0.065) continue;
       const mid = (a + L / 2) / W; if (!((mid > 0.3 && mid < 0.48) || (mid > 0.7 && mid < 0.93))) continue;   // Punktefelder stehen rechts in der Kopfzeile
-      if (share(a, y - H * 0.012, end, y - 4) > 0.04 || share(a, y + 6, end, y + H * 0.007) > 0.06) continue;
-      if (share(a - W * 0.09, y - H * 0.011, a - 6, y - 3) > 0.02) continue;   // Antwortlücken haben direkt davor Text, das Punktefeld nicht
+      if (ink(a, y - H * 0.012, end, y - 4, 0.04) || ink(a, y + 6, end, y + H * 0.007, 0.06)) continue;
+      if (ink(a - W * 0.09, y - H * 0.011, a - 6, y - 3, 0.02)) continue;   // Antwortlücken haben direkt davor Text, das Punktefeld nicht
       if (lineRun(map, a - W * 0.09 - 4, a + 2, y, 2)[0] >= W * 0.02) continue;   // links läuft die Linie weiter: Rest einer Schreiblinie, kein Punktefeld (ein angekreuztes Kästchen ergibt nur kurze Stücke)
       const r = share(end + 4, y - H * 0.011, end + W * 0.045, y);
       if (r < 0.04 || r > 0.4) continue;
@@ -5476,20 +5481,18 @@ const examUnitOnly = (e, why) => {
   if (/einheit(en)?\s+fehl|ohne\s+einheit/i.test(c)) return true;
   const n = /^\s*(\d[\d.,]*)\s*([a-zA-Zäµ°€%]+[²³]?)\s*$/.exec(c);
   if (!n) return false;
-  // Zahl richtig, Einheit falsch („m statt m²“, „32 richtig (Einheit falsch)“) zählt wie eine fehlende Einheit (Lehrkraft, 28.12.2026).
-  // Nicht, wenn im selben Satz auch die Zahl als falsch genannt ist. Antwort 2 = Einheit falsch, true = Einheit fehlt.
-  const ws = String(why || '').split(/\.\s|\s[–·]\s/), U = n[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), N = n[1].replace(/[.,]/g, '\\$&');
-  const reU = new RegExp('(?:(\\d[\\d.,]*)\\s*|(?:^|[\\s(]))(?:mm|cm|dm|m|km|mg|g|kg|t|ml|l|a|ha|s|min|h|ct)[²³]?\\s+statt\\s+(?:(\\d[\\d.,]*)\\s*)?' + U + '(?![\\wäöü²³])', 'i');
-  const reR = new RegExp('(^|[^\\d,.])' + N + '(?![\\d]|[.,]\\d)\\s+richtig\\s*\\(?\\s*einheit\\S*\\s+falsch', 'i');
-  for (const p of ws) {
-    if (reR.test(p)) return 2;
-    const wu = reU.exec(p); if (!wu || (wu[1] && wu[1] !== n[1]) || (wu[2] && wu[2] !== n[1])) continue;
-    if (!/falsch/i.test(p.replace(/einheit\S*\s+(ist\s+)?falsch|falsche[rn]?\s+einheit/gi, ''))) return 2;
-  }
-  const z = '(^|[^\\d,.])' + n[1].replace(/[.,]/g, '\\$&') + '(?![\\d]|[.,]\\d)', w = String(why || ''), no = '(?:(?!falsch|statt)[^.;()·])';
-  return new RegExp(z + '\\s+(steh\\S*\\s+)?ohne\\s+einheit(?!\\s+(ist\\s+)?falsch)', 'i').test(w)
-    || new RegExp(z + no + '{0,24}?(fehl\\S*\\s+(nur\\s+)?(die\\s+)?einheit|einheit\\S*' + no + '{0,16}?fehl)', 'i').test(w)
-    || new RegExp('einheit\\S*\\s+fehl\\S*\\s*\\(' + n[1].replace(/[.,]/g, '\\$&') + '(?![\\d])', 'i').test(w);
+  // Zahl richtig, Einheit falsch („32 m statt 32 m²“, „32 richtig (Einheit falsch)“) zählt wie eine fehlende Einheit (Lehrkraft, 28.12.2026).
+  // Nur wenn die Begründung die Zahl ausdrücklich bestätigt: sie nennt sie als richtig oder schreibt sie selbst vor die falsche Einheit.
+  // Eine falsche Zahl („34 statt 32; m statt m²“) ist nie ein reiner Einheitenfehler. Antwort 2 = Einheit falsch, true = Einheit fehlt.
+  const w = String(why || ''), U = n[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), N = n[1].replace(/[.,]/g, '\\$&'), Z = '(^|[^\\d,.])' + N + '(?![\\d]|[.,]\\d)';
+  const reU = new RegExp('(?:(\\d[\\d.,]*)\\s*|(?:^|[\\s(]))(?:mm|cm|dm|m|km|mg|g|kg|t|ml|l|a|ha|s|min|h|ct)[²³]?\\s+statt\\s+(?:\\d[\\d.,]*\\s*)?' + U + '(?![\\wäöü²³])', 'i');
+  const reE = /einheit\S*\s+(ist\s+)?falsch|falsche[rn]?\s+einheit/gi;
+  if (new RegExp(Z + '\\s+(ist\\s+)?(richtig|stimmt|korrekt)(?!\\s+nicht)', 'i').test(w)) { const wu = reU.exec(w); if ((wu && !wu[1]) || (wu && wu[1] === n[1]) || w.replace(reE, '') !== w) return 2; }
+  for (const p of w.split(/\.\s|;\s|\s[–·]\s/)) { const wu = reU.exec(p); if (wu && wu[1] === n[1] && !/falsch|stimmt\s+nicht|nicht\s+richtig/i.test(p.replace(reE, ''))) return 2; }
+  const no = '(?:(?!falsch|statt)[^.;()·])';
+  return new RegExp(Z + '\\s+(steh\\S*\\s+)?ohne\\s+einheit(?!\\s+(ist\\s+)?falsch)', 'i').test(w)
+    || new RegExp(Z + no + '{0,24}?(fehl\\S*\\s+(nur\\s+)?(die\\s+)?einheit|einheit\\S*' + no + '{0,16}?fehl)', 'i').test(w)
+    || new RegExp('einheit\\S*\\s+fehl\\S*\\s*\\(' + N + '(?![\\d])', 'i').test(w);
 };
 /* Das f gehört zu etwas, das zusätzlich fehlt (Rechnung, Antwortsatz): eigener Punkt, darf neben einem Haken stehen. */
 const examMissing = (e, why) => {
@@ -6019,12 +6022,12 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
     groups.forEach(list => {   // eine Aufgabe mit allen Teilaufgaben hat ein gemeinsames Feld in ihrer Kopfzeile
       const here = list.map(t => (d.pos || {})[t.id]).filter(p => p && p.pg === pageKey);
       if (!here.length) return;
-      const top = Math.min(...here.map(p => p.y)) * cv.height + size * 0.3; let above = blanks.filter(f => f.y < top && top - f.y < cv.height * 0.16);   // die Stelle der Korrektur liegt oft erst bei der Antwort, ein Stück unter der Kopfzeile
+      const top = Math.min(...here.map(p => p.y)) * cv.height + size * 0.3; let above = blanks.filter(f => f.y < top && top - f.y < cv.height * 0.3);   // die Stelle der Korrektur liegt oft erst bei der Antwort, bei Teilaufgabe b weit unter der Kopfzeile: es gilt die nächste Feldzeile darüber
       // Regel (Lehrkraft, 28.12.2026): Punkte stehen nur im Feld der Kopfzeile. Liegt die Stelle der Korrektur über der Kopfzeile ihrer
       // Aufgabe, gilt das nächste Feld darunter – nie eine Schreiblinie der Aufgabe davor.
       if (!above.length) { const under = blanks.filter(f => f.y >= top && f.y - top < cv.height * 0.12 && !sums.has(f)); if (under.length) { const hi = Math.min(...under.map(f => f.y)); above = under.filter(f => f.y - hi < cv.height * 0.012); } }
       if (!above.length) return;
-      const low = Math.max(...above.map(f => f.y)), row = above.filter(f => low - f.y < cv.height * 0.012);
+      const low = Math.max(...above.map(f => f.y)), row = blanks.filter(f => Math.abs(low - f.y) < cv.height * 0.012);   // beide Felder der Kopfzeile, auch wenn eines knapp unter der Stelle liegt
       const lv = LV ? ((d.lv || {})[list[0].id] == null ? LV.length - 1 : d.lv[list[0].id]) : 0;
       // Zweispaltige Vorlage: leichte Stufe links, schwere rechts. Steht im richtigen Feld schon etwas, bleibt es leer.
       const f = LV ? row.find(f => (f.x + f.w / 2 < cv.width / 2) === (lv === 0)) : row[0];
