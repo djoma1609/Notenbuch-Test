@@ -5802,7 +5802,9 @@ function examStamp(cv, ex, d, pageKey, grade, env) {
     const unitE = !e.ed && !e.own ? examUnitOnly(e, env && env.w && env.w[e.a]) : false, qUnit = e.t === 'q' && !!unitE;
     const kind = e.t === 'q' && e.a && d.p[e.a] === 0 ? 'f' : qFull || qMiss || soft(e) ? 'r' : qUnit ? 'f' : e.t;
     // Weich gewertet steht der Haken, aber mit der Anmerkung zur Einheit (Lehrkraft, 26.12.2026).
-    const softNote = kind === 'r' && soft(e) ? (unitE === 2 ? 'Einheit ' + ((/([a-zA-Zäµ°€%]+[²³]?)\s*$/.exec(e.c || '') || [])[1] || '') : 'Einheit fehlt') : '';
+    // Die Berichtigung steht in allen Fällen dabei (Lehrkraft, 28.12.2026): „Einheit fehlt: m²“ bzw. „Einheit falsch: m²“.
+    const softUnit = (/\d\s*([a-zA-Zäµ°€%]+[²³]?)\s*$/.exec(e.c || '') || [])[1] || '';
+    const softNote = kind === 'r' && soft(e) ? (unitE === 2 ? 'Einheit falsch' : 'Einheit fehlt') + (softUnit ? ': ' + softUnit : '') : '';
     let label = softNote ? 'f  ' + softNote : markLabel(Object.assign({}, e, { t: kind })), cc = e.c, cc2 = '';
     // Ein Haken, der schon fast an derselben Stelle steht (doppelt gesetzt), wird nicht noch einmal gezeichnet (Wunsch der Lehrkraft, 21.12.2026).
     const ok = kind !== 'q' && !e.miss && !(kind === 'f' || kind === 'ff');
