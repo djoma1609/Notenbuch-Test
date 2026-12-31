@@ -731,6 +731,96 @@ html.edel { --fl: #8c774a; --fs: rgba(140, 119, 74, .5); }
 /* Haken: nur das grüne Zeichen, keine Fläche */
 .edel button.check.on { background: none; border-color: transparent; color: #24824f; font-size: 26px; font-weight: 600; line-height: 1; }
 .edel button.sig.on { background: none; border-color: transparent; color: #24824f; font-size: 19px; font-weight: 700; }
+/*UEBERGAENGE-CSS*/
+/* Übergänge – gemeinsamer Baustein. Quelle: claude-hub/bausteine/uebergaenge (dort ändern, dann kopieren). */
+.u-nur { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.u-z { font-style: normal; display: inline-block; }
+.u-z::before { content: attr(data-z); white-space: pre; }
+
+/* 1 Leuchtende Ränder */
+.u-rand { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 90; pointer-events: none; -webkit-filter: blur(9px); filter: blur(9px); animation: u-ein .35s ease-out; transition: opacity .4s; }
+.u-rand.u-weg { opacity: 0; }
+.u-rand-ring { position: absolute; top: -4px; right: -4px; bottom: -4px; left: -4px; padding: 13px; border-radius: 46px; overflow: hidden;
+  -webkit-mask: linear-gradient(#000, #000) content-box, linear-gradient(#000, #000); -webkit-mask-composite: xor; mask: linear-gradient(#000, #000) content-box exclude, linear-gradient(#000, #000); }
+.u-rand-farbe { position: absolute; top: 50%; left: 50%; width: 220vmax; height: 220vmax; margin: -110vmax 0 0 -110vmax;
+  background: conic-gradient(#ff5fa2, #ffb347, #7ee0c3, #4aa8ff, #a06bff, #ff5fa2); animation: u-dreh 2.6s linear infinite; }
+
+/* 2 Bogen */
+.u-flug { position: fixed; left: 0; top: 0; z-index: 80; pointer-events: none; will-change: transform; }
+.u-flug-zeichen { font-size: 40px; line-height: 1; }
+
+/* 3 Stauchen und Dehnen */
+.u-druck { transition: transform .32s cubic-bezier(.3, 1.9, .5, 1); }
+.u-druck:active { transform: scale(1.03, .93); transition-duration: .08s; }
+
+/* 4 Wort */
+.u-wort { position: relative; display: inline-block; white-space: nowrap; }
+.u-wort .u-geht { position: absolute; }
+.u-wort .u-kommt { opacity: 0; }
+.u-wort.u-los .u-z { transition: transform .42s cubic-bezier(.3, .9, .3, 1), opacity .3s, -webkit-filter .3s, filter .3s; }
+.u-wort.u-los .u-kommt { opacity: 1; animation: u-scharf .4s ease-out; }
+.u-wort.u-los .u-geht { opacity: 0; -webkit-filter: blur(4px); filter: blur(4px); }
+
+/* 6 Dschinn */
+.u-geist { position: fixed !important; margin: 0 !important; max-width: none !important; max-height: none !important; overflow: hidden !important; z-index: 85; pointer-events: none; will-change: transform; animation: none !important; }
+
+/* 7 Symbolwechsel */
+.u-symbol { position: relative; }
+.u-symbol-alt { position: absolute !important; animation: u-symbol-weg .32s ease-in forwards; }
+.u-symbol-neu { animation: u-symbol-da .34s ease-out; }
+
+/* 8 Zählwerk */
+.u-zaehl { display: inline-flex; font-variant-numeric: tabular-nums; }
+.u-zelle { display: block; overflow: hidden; }
+.u-streifen { display: block; }
+.u-streifen .u-z { display: block; text-align: center; }
+.u-rollt { transition: transform .56s cubic-bezier(.25, .9, .3, 1); animation: u-rollt .56s linear; }
+
+/* 9 Lupe wird Suchfeld */
+.u-suche { position: relative; width: 48px; max-width: 100%; height: 48px; border-radius: 24px; transition: width .36s cubic-bezier(.3, 1, .4, 1); }
+.u-suche.offen { width: 100%; }
+.u-suche > input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; padding: 0 16px 0 46px; border-radius: 24px; opacity: 0; visibility: hidden; transition: opacity .2s; }
+.u-suche.offen > input { opacity: 1; visibility: visible; }
+.u-lupe { position: absolute; top: 0; left: 0; z-index: 1; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 24px; background: transparent; color: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.u-lupe svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; transition: transform .36s; }
+.u-suche.offen .u-lupe svg { transform: scale(.85) rotate(-12deg); }
+
+/* 10 Ring wird Häkchen */
+.u-ring { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.u-ring .u-bahn { opacity: .22; }
+.u-ring .u-bogen { stroke-dasharray: 57; stroke-dashoffset: 0; transform: rotate(-90deg); transform-origin: 12px 12px; }
+.u-ring .u-haken { stroke-dasharray: 14; stroke-dashoffset: 0; }
+.u-ring.laeuft { animation: u-dreh .9s linear infinite; }
+.u-ring.laeuft .u-bogen { stroke-dashoffset: 40; }
+.u-ring.laeuft .u-haken { opacity: 0; }
+.u-ring.fertig .u-bogen { animation: u-ring-zu .38s ease-out; }
+.u-ring.fertig .u-haken { animation: u-haken .3s ease-out .32s backwards; }
+
+@keyframes u-ein { from { opacity: 0; } }
+@keyframes u-dreh { to { transform: rotate(360deg); } }
+@keyframes u-scharf { from { opacity: 0; -webkit-filter: blur(4px); filter: blur(4px); } }
+@keyframes u-symbol-weg { to { opacity: 0; transform: scale(.4); -webkit-filter: blur(6px); filter: blur(6px); } }
+@keyframes u-symbol-da { from { opacity: 0; transform: scale(.4); -webkit-filter: blur(6px); filter: blur(6px); } }
+@keyframes u-rollt { 30% { -webkit-filter: blur(1.6px); filter: blur(1.6px); } 100% { -webkit-filter: none; filter: none; } }
+@keyframes u-ring-zu { from { stroke-dashoffset: 40; } }
+@keyframes u-haken { from { stroke-dashoffset: 14; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .u-rand, .u-rand-farbe, .u-ring *, .u-symbol-alt, .u-symbol-neu { animation: none !important; }
+  .u-druck, .u-druck:active, .u-suche, .u-suche > input, .u-lupe svg { transition: none; }
+  .u-druck:active { transform: none; }
+  .u-ring.laeuft { animation-duration: 2.4s; }
+}
+/*ENDE-CSS*/
+/* Übergänge im Pultbuch. Gehaltene Knöpfe (lange drücken) bleiben ruhig, sonst bricht das Halten am Rand ab. */
+:is(button.iconbtn, button.primary, button.check, button.sig, .gpad button):not(.hold) { transition: background-color .15s, border-color .15s, box-shadow .15s, transform .32s cubic-bezier(.3, 1.9, .5, 1); }
+:is(button.iconbtn, button.primary, button.check, button.sig, .gpad button):not(.hold):active { transform: scale(1.06, .88); transition-duration: .08s; }
+.sy { display: inline-flex; }
+.kim .u-ring { width: 18px; height: 18px; vertical-align: -3px; margin-right: 6px; color: var(--good); }
+.nametools .u-suche { height: 42px; border: 1px solid var(--line); background: var(--panel); }
+.nametools .u-suche > input { border: 0; background: transparent; padding: 0 6px 0 38px; }
+.nametools .u-lupe { width: 42px; height: 40px; border: 0; background: transparent; color: var(--muted); box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { :is(button.iconbtn, button.primary, button.check, button.sig, .gpad button):not(.hold):active { transform: none; } }
 </style>
 </head>
 <body>
@@ -760,6 +850,235 @@ html.edel { --fl: #8c774a; --fs: rgba(140, 119, 74, .5); }
 <div id="drawerShade"></div>
 <aside id="drawer" aria-label="Einstellungen"></aside>
 
+<script>
+/*UEBERGAENGE-JS*/
+/* Übergänge – gemeinsamer Baustein für alle Apps. Quelle: claude-hub/bausteine/uebergaenge (dort ändern, dann kopieren).
+   Ohne fremde Bibliothek, läuft ab iOS 12, keine Inline-Styles im HTML (strenge CSP).
+   Bei „Bewegung reduzieren“ steht sofort das Endergebnis da. Der echte Text steht immer im Element, bewegte Zeichen sind nur Zierde. */
+(function (w) {
+  'use strict';
+  var doc = w.document;
+  function ruhig() { return !w.uebergangImmer && !!(w.matchMedia && w.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+  function neu(tag, klasse) { var e = doc.createElement(tag); if (klasse) e.className = klasse; return e; }
+  function mitte(r) { return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
+  function sichtbar(r) { return !!r && r.width > 0 && r.bottom > 0 && r.top < w.innerHeight && r.right > 0 && r.left < w.innerWidth; }
+  function rechteck(z) { return z && z.getBoundingClientRect ? z.getBoundingClientRect() : z; }
+  /* Laufende Verwandlung am selben Element abbrechen, damit nie zwei übereinander liegen */
+  function beginne(el) { el.uLauf = (el.uLauf || 0) + 1; return el.uLauf; }
+
+  // 1 Leuchtende Ränder: rand(true) beim Laden, rand(false) danach. Mindestens 0,9 Sekunden, sonst flackert es.
+  var licht = null, lichtSeit = 0, lichtAus = null;
+  function rand(an, wohin) {
+    if (an) {
+      clearTimeout(lichtAus);
+      if (licht) return;
+      licht = neu('div', 'u-rand'); licht.setAttribute('aria-hidden', 'true');
+      licht.appendChild(neu('div', 'u-rand-ring')).appendChild(neu('div', 'u-rand-farbe'));
+      (wohin || doc.body).appendChild(licht); lichtSeit = Date.now();
+    } else if (licht) {
+      clearTimeout(lichtAus);
+      lichtAus = setTimeout(function () {
+        var l = licht; licht = null; if (!l) return;
+        l.classList.add('u-weg'); setTimeout(function () { l.remove(); }, 450);
+      }, Math.max(0, 900 - (Date.now() - lichtSeit)));
+    }
+  }
+
+  // 2 Bewegung im Bogen: Kopie eines Elements (oder ein Zeichen) fliegt von einer Stelle zur anderen
+  function bogen(was, von, nach, fertig) {
+    var a = rechteck(von), b = rechteck(nach);
+    if (ruhig() || !a || !b || !a.width) { if (fertig) fertig(); return; }
+    var g;
+    if (typeof was === 'string') { g = neu('div', 'u-flug u-flug-zeichen'); g.textContent = was; }
+    else { g = neu('div', 'u-flug'); var k = was.cloneNode(true); k.removeAttribute('id'); k.style.width = a.width + 'px'; k.style.height = a.height + 'px'; k.style.margin = '0'; g.appendChild(k); }
+    g.setAttribute('aria-hidden', 'true');
+    doc.body.appendChild(g);
+    var s = mitte(a), z = mitte(b), hoch = Math.min(170, 60 + Math.abs(z.x - s.x) * 0.25 + Math.abs(z.y - s.y) * 0.18), dauer = 620, t0 = null, zu = false;
+    function stelle(t) {
+      var e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      g.style.transform = 'translate(' + (s.x + (z.x - s.x) * e) + 'px,' + (s.y + (z.y - s.y) * e - 4 * hoch * e * (1 - e)) + 'px) translate(-50%,-50%) scale(' + (1 - 0.65 * e) + ')';
+      g.style.opacity = String(t < 0.8 ? 1 : (1 - t) * 5);
+    }
+    function ende() { if (zu) return; zu = true; g.remove(); if (fertig) fertig(); }
+    stelle(0);
+    w.requestAnimationFrame(function schritt(jetzt) {
+      if (zu) return;
+      if (t0 === null) t0 = jetzt;
+      var t = Math.min(1, (jetzt - t0) / dauer);
+      stelle(t);
+      if (t < 1) w.requestAnimationFrame(schritt); else ende();
+    });
+    setTimeout(ende, dauer + 400);   // falls die App gerade im Hintergrund ist
+  }
+
+  /* Spielt eine Bewegung bis zum Ende und beginnt bei erneutem Tippen von vorn. Kein Abbruch nach fester Zeit:
+     Zeichnet der Browser spät, wäre die Bewegung sonst vorbei, bevor sie zu sehen war. */
+  function spiele(el, bilder, wie) {
+    if (!el.animate) return;
+    if (el.uSpiel) el.uSpiel.cancel();
+    var a = el.uSpiel = el.animate(bilder, wie);
+    if (doc.timeline && doc.timeline.currentTime !== null) a.startTime = doc.timeline.currentTime;   // sofort los, nicht erst beim nächsten Bild
+  }
+
+  // 3 Stauchen und Dehnen: einmal federn. Beim Drücken genügt die Klasse u-druck.
+  function federn(el) {
+    if (ruhig()) return;
+    spiele(el, [{ transform: 'none' }, { transform: 'scale(1.15, .8)', offset: .22 }, { transform: 'scale(.92, 1.12)', offset: .48 },
+      { transform: 'scale(1.04, .96)', offset: .72 }, { transform: 'none' }], { duration: 650, easing: 'ease-out' });
+  }
+
+  /* Zeichen als Zierde: stehen nur in data-z, damit Vorlesen und Suchen den echten Text finden */
+  function zeichen(z) { var i = neu('i', 'u-z'); i.setAttribute('data-z', z); return i; }
+  function huelle(el, text, klasse) {
+    el.textContent = '';
+    var echt = neu('span', 'u-nur'), z = neu('span', klasse);
+    echt.textContent = text; z.setAttribute('aria-hidden', 'true');
+    el.appendChild(echt); el.appendChild(z);
+    return z;
+  }
+
+  // 4 Wort verwandelt sich: gleiche Buchstaben rutschen, neue erscheinen, alte verschwinden
+  function wort(el, text) {
+    var alt = el.textContent;
+    if (alt === text) return;
+    var lauf = beginne(el);
+    if (ruhig() || !alt || !el.offsetWidth || alt.length > 60 || text.length > 60) { el.textContent = text; return; }
+    var h1 = huelle(el, alt, 'u-wort'), a = alt.split('').map(function (c) { return h1.appendChild(zeichen(c)); });
+    var altR = a.map(function (x) { return x.getBoundingClientRect(); });
+    var h2 = huelle(el, text, 'u-wort'), n = text.split('').map(function (c) { return h2.appendChild(zeichen(c)); });
+    var basis = h2.getBoundingClientRect(), neuR = n.map(function (x) { return x.getBoundingClientRect(); });
+    // längste gemeinsame Buchstabenfolge
+    var L = [], i, j;
+    for (i = alt.length; i >= 0; i--) { L[i] = []; for (j = text.length; j >= 0; j--) L[i][j] = i === alt.length || j === text.length ? 0 : alt[i] === text[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]); }
+    var paar = {}, bleibt = {}; i = 0; j = 0;
+    while (i < alt.length && j < text.length) {
+      if (alt[i] === text[j]) { paar[j] = i; bleibt[i] = true; i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
+    }
+    n.forEach(function (x, k) {
+      if (paar[k] === undefined) { x.classList.add('u-kommt'); return; }
+      var r = altR[paar[k]]; x.style.transform = 'translate(' + (r.left - neuR[k].left) + 'px,' + (r.top - neuR[k].top) + 'px)';
+    });
+    altR.forEach(function (r, k) {
+      if (bleibt[k]) return;
+      var x = zeichen(alt[k]); x.classList.add('u-geht'); x.style.left = (r.left - basis.left) + 'px'; x.style.top = (r.top - basis.top) + 'px'; h2.appendChild(x);
+    });
+    void h2.offsetWidth; h2.classList.add('u-los');
+    n.forEach(function (x) { x.style.transform = ''; });
+    setTimeout(function () { if (el.uLauf === lauf) el.textContent = text; }, 480);
+  }
+
+  // 5 Nacheinander erscheinen
+  function nacheinander(liste, abstand) {
+    if (ruhig()) return;
+    var l = Array.prototype.slice.call(liste).slice(0, 60);
+    l.forEach(function (x, i) {
+      spiele(x, [{ opacity: 0, transform: 'translateY(26px) scale(.86)' }, { opacity: 1, transform: 'none' }],
+        { duration: 420, delay: Math.min(i, 15) * (abstand || 40), easing: 'cubic-bezier(.2, 1.2, .4, 1)', fill: 'backwards' });
+    });
+  }
+
+  // 6 Dschinn (angenähert): Eine Kopie wird schmal und verschwindet im Ziel. Das echte Fenster ist sofort zu.
+  function dschinn(quelle, ziel, wirt) {
+    var a = rechteck(quelle), b = rechteck(ziel);
+    if (ruhig() || !quelle.animate || !sichtbar(a) || !sichtbar(b)) return false;
+    var g = quelle.cloneNode(true), s = g.style, oben = quelle.scrollTop;
+    // Kennungen bleiben, damit die Gestaltung stimmt: Die Kopie steht hinten im Dokument, gefunden wird immer das Original
+    g.setAttribute('aria-hidden', 'true'); g.setAttribute('inert', ''); g.classList.add('u-geist');
+    // Die Kopie darf nie als offenes Fenster gelten und keine Auswahlknöpfe des Originals umschalten
+    s.setProperty('display', w.getComputedStyle(quelle).display, 'important'); g.removeAttribute('open');
+    Array.prototype.forEach.call(g.querySelectorAll('[name]'), function (x) { x.removeAttribute('name'); });
+    s.left = a.left + 'px'; s.top = a.top + 'px'; s.width = a.width + 'px'; s.height = a.height + 'px';
+    (wirt || doc.body).appendChild(g); g.scrollTop = oben;   // wirt: anderer Halter, falls die Gestaltung daran hängt
+    var m = mitte(b), x = Math.max(4, Math.min(96, (m.x - a.left) / a.width * 100)), unten = m.y > a.top + a.height / 2;
+    function form(o1, o2, u1, u2) { return 'polygon(' + o1 + '% 0%,' + o2 + '% 0%,' + u2 + '% 100%,' + u1 + '% 100%)'; }
+    var eng = unten ? form(6, 94, x - 6, x + 6) : form(x - 6, x + 6, 6, 94), k = Math.max(0.04, b.width / a.width);
+    s.transformOrigin = x + '% ' + (unten ? 100 : 0) + '%';
+    var dx = m.x - (a.left + a.width * x / 100), dy = m.y - (unten ? a.bottom : a.top);
+    var lauf = g.animate([
+      { transform: 'none', clipPath: form(0, 100, 0, 100), webkitClipPath: form(0, 100, 0, 100), opacity: 1 },
+      { transform: 'translate(' + dx * 0.35 + 'px,' + dy * 0.35 + 'px) scale(.92,.8)', clipPath: eng, webkitClipPath: eng, opacity: 1, offset: 0.45 },
+      { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + k + ',.02)', clipPath: eng, webkitClipPath: eng, opacity: 0.2 }
+    ], { duration: 430, easing: 'cubic-bezier(.45,0,.6,1)', fill: 'forwards' });
+    function weg() { g.remove(); }
+    lauf.onfinish = weg; setTimeout(weg, 800);
+    return true;
+  }
+  /** Fenster (<dialog>) beim Schließen ins Ziel saugen, egal ob Knopf, Tipp daneben oder Esc. ziel() liefert das Element. */
+  function dschinnFenster(dlg, ziel) {
+    var zu = dlg.close;
+    function los() { var z = dlg.open && ziel(); if (z) dschinn(dlg, z); }
+    dlg.close = function (x) { los(); if (x === undefined) zu.call(dlg); else zu.call(dlg, x); };
+    dlg.addEventListener('cancel', function (e) { if (e.target === dlg) los(); });
+  }
+
+  // 7 Symbolwechsel mit Unschärfe: neues Symbol (Element) ersetzt den Inhalt des Halters
+  function symbol(halter, neues) {
+    var alt = halter.firstElementChild;
+    if (ruhig() || !alt) { halter.textContent = ''; halter.appendChild(neues); return; }
+    Array.prototype.slice.call(halter.children, 1).forEach(function (x) { x.remove(); });
+    halter.classList.add('u-symbol'); alt.classList.add('u-symbol-alt'); neues.classList.add('u-symbol-neu'); halter.appendChild(neues);
+    setTimeout(function () { alt.remove(); neues.classList.remove('u-symbol-neu'); }, 360);
+  }
+
+  // 8 Zählwerk: geänderte Ziffern rollen, alles andere bleibt stehen
+  function zaehle(el, nach, von) {
+    nach = String(nach);
+    if (von === undefined) { von = el.textContent; if (von === nach) return; }   // steht schon da oder rollt gerade dorthin
+    von = String(von);
+    var lauf = beginne(el);
+    if (ruhig() || von === nach || !/\d/.test(von) || !el.offsetWidth) { el.textContent = nach; return; }
+    var h = huelle(el, nach, 'u-zaehl'), rauf = parseFloat(nach.replace(/[^\d]/g, '')) >= parseFloat(von.replace(/[^\d]/g, '')), streifen = [];
+    nach.split('').forEach(function (z, i) {
+      var a = von[von.length - nach.length + i];
+      if (!/\d/.test(z) || a === z) { h.appendChild(zeichen(z)); return; }
+      if (!/\d/.test(a || '')) a = '0';
+      var zelle = h.appendChild(neu('span', 'u-zelle')), st = zelle.appendChild(neu('span', 'u-streifen')), folge = [+a];
+      while (folge[folge.length - 1] !== +z) folge.push((folge[folge.length - 1] + (rauf ? 1 : 9)) % 10);
+      if (!rauf) folge.reverse();   // abwärts: Streifen läuft nach unten
+      folge.forEach(function (d) { st.appendChild(zeichen(String(d))); });
+      streifen.push({ st: st, zelle: zelle, n: folge.length, i: streifen.length });
+    });
+    streifen.forEach(function (s) {
+      s.zelle.style.height = s.st.offsetHeight / s.n + 'px';
+      var weit = 'translateY(' + -(s.n - 1) / s.n * 100 + '%)';
+      s.st.style.transform = rauf ? 'none' : weit; void s.st.offsetWidth;
+      s.st.classList.add('u-rollt'); s.st.style.transitionDelay = s.st.style.animationDelay = s.i * 60 + 'ms';
+      s.st.style.transform = rauf ? weit : 'none';
+    });
+    setTimeout(function () { if (el.uLauf === lauf) el.textContent = nach; }, 650 + streifen.length * 60);
+  }
+
+  // 9 Lupe wird Suchfeld: hüllt ein vorhandenes Eingabefeld ein. Leer verlassen = wieder zur Lupe.
+  function suchfeld(feld, name, gemerkt) {
+    var h = neu('div', 'u-suche'), k = neu('button', 'u-lupe'); k.type = 'button';
+    k.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20.5 20.5"/></svg>';
+    if (feld.parentNode) feld.parentNode.insertBefore(h, feld);
+    h.appendChild(k); h.appendChild(feld);
+    function stelle(an) {
+      h.classList.toggle('offen', an); k.setAttribute('aria-expanded', String(an)); k.setAttribute('aria-label', name || 'Suchen');
+      if (gemerkt) gemerkt(an);
+    }
+    stelle(!!feld.value);
+    k.addEventListener('click', function () { stelle(true); feld.focus(); });
+    feld.addEventListener('blur', function () { setTimeout(function () { if (h.parentNode && !feld.value && doc.activeElement !== feld) stelle(false); }, 120); });
+    h.oeffne = function () { stelle(true); };
+    return h;
+  }
+
+  // 10 Ring wird Häkchen: art 'laeuft' (dreht), 'fertig' (schließt sich, Haken zeichnet sich) oder 'still' (steht fertig da)
+  function ringHtml(art) {
+    return '<svg class="u-ring ' + (art || 'laeuft') + '" viewBox="0 0 24 24" aria-hidden="true"><circle class="u-bahn" cx="12" cy="12" r="9"/><circle class="u-bogen" cx="12" cy="12" r="9"/><path class="u-haken" d="M7.6 12.4l3.1 3.1 5.9-6.6"/></svg>';
+  }
+  function ring(art) { var d = neu('div'); d.innerHTML = ringHtml(art); return d.firstChild; }
+
+  // iPhone: Ohne diesen Zuhörer reagiert :active in Safari nicht auf den Finger
+  if (doc.addEventListener) doc.addEventListener('touchstart', function () {}, { passive: true });
+
+  w.Uebergang = { ruhig: ruhig, rand: rand, bogen: bogen, federn: federn, wort: wort, nacheinander: nacheinander, dschinn: dschinn, dschinnFenster: dschinnFenster,
+    symbol: symbol, zaehle: zaehle, suchfeld: suchfeld, ring: ring, ringHtml: ringHtml };
+})(window);
+/*ENDE-JS*/
+</script>
 <script>
 'use strict';
 /* Zwei Seiten aus derselben Datei: die produktive (…/Notenbuch/) und die Testseite (…/Notenbuch-Test/).
@@ -802,7 +1121,17 @@ function saveLocal() {
     alert('Die Daten konnten nicht gespeichert werden: ' + e.message);
   }
 }
-function setStatus(t) { document.getElementById('status').textContent = t; }
+function setStatus(t) { Uebergang.wort(document.getElementById('status'), t); }
+/* Übergänge (Baustein oben): zuletzt angetippte Stelle, damit ein Fenster beim Schließen dorthin zurückkehrt */
+let tapEl = null, tapAt = 0;
+for (const t of ['pointerdown', 'click']) document.addEventListener(t, e => { tapEl = e.target.closest ? e.target.closest('button, a, th, td, label') : null; tapAt = Date.now(); }, true);
+const sySvg = html => { const s = h('span', { class: 'sy' }); s.innerHTML = html; return s; };
+const inView = el => { if (!el || !el.isConnected) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+/* Haken fliegt im Bogen zur Summe unten; gespeichert ist er da längst. Unten nicht zu sehen: nur kurz federn. */
+function checkFly(btn, foot, done) {
+  if (!inView(foot)) { Uebergang.federn(btn); done(); return; }
+  Uebergang.bogen(btn, btn, foot, done);
+}
 function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
 const curClass = () => S.classes.find(c => c.id === S.ui.classId) || null;
 const nowIso = () => new Date().toISOString();
@@ -983,8 +1312,9 @@ function dlg(title, content, actions) {
       host.cancel = cancelFn; inlineCancels.add(cancelFn);
       return;
     }
-    const d = h('dialog', { class: 'dlg' });
-    const close = v => { if (d.jumpOff) d.jumpOff(); d.close(); d.remove(); resolve(v); };
+    const d = h('dialog', { class: 'dlg' }), from = Date.now() - tapAt < 1500 ? tapEl : null;
+    // Nur einfache Fenster: Korrektur, Scans und Zeichnen schließen wie bisher sofort
+    const close = v => { if (d.className === 'dlg' && inView(from) && !document.querySelector('dialog[open] ~ dialog[open]')) Uebergang.dschinn(d, from); if (d.jumpOff) d.jumpOff(); d.close(); d.remove(); resolve(v); };
     const run = async a => { const v = a.fn ? await a.fn() : a.value; if (v !== KEEP) close(v); };
     const asCheck = primary && !primary.button;
     const extras = actions.filter(a => !isCancel(a) && !(a === primary && asCheck));
@@ -1259,7 +1589,7 @@ const sortIcon = (top, bottom) => svgIcon('<text x="2" y="10.5" font-size="10" f
 function nameHead() {
   const th = h('th', { class: 'name', title: 'Lange drücken: sortieren und suchen' }, 'Name',
     rowView.sort ? h('small', {}, rowView.sort === 'az' ? 'A bis Z' : 'Z bis A') : null);
-  return longPress(th, () => {}, () => { rowView.tools = !rowView.tools; if (!rowView.tools) rowView.q = ''; render(); });
+  return longPress(th, () => {}, () => { rowView.tools = !rowView.tools; rowView.lupe = null; if (!rowView.tools) rowView.q = ''; render(); });
 }
 function nameTools(tbody) {
   const filter = () => {
@@ -1277,11 +1607,13 @@ function nameTools(tbody) {
   };
   const inp = h('input', { type: 'search', placeholder: 'Name suchen', value: rowView.q || '', 'aria-label': 'Name suchen', autocomplete: 'off' });
   inp.addEventListener('input', () => { rowView.q = inp.value; filter(); });
-  const lens = h('span', { class: 'lens' }); lens.innerHTML = svgIcon(SEARCH_ICON, 18);
+  // Die Lupe wird zum Suchfeld: klappt beim Öffnen der Zeile von selbst auf, leer verlassen wird es wieder zur Lupe
+  const was = rowView.lupe, lens = h('span', { class: 'searchbox' }, inp), sf = Uebergang.suchfeld(inp, 'Name suchen', on => { rowView.lupe = on; });
+  if (was) sf.oeffne(); else if (was == null) setTimeout(() => { if (sf.isConnected) sf.oeffne(); }, 140);
   return h('div', { class: 'nametools' },
     sbtn('az', 'Von A bis Z sortieren', 'A', 'Z'), sbtn('za', 'Von Z bis A sortieren', 'Z', 'A'),
-    h('span', { class: 'searchbox' }, lens, inp),
-    iconBtn('close', 'Sortieren und Suchen schließen', () => { rowView.tools = false; rowView.q = ''; render(); }));
+    lens,
+    iconBtn('close', 'Sortieren und Suchen schließen', () => { rowView.tools = false; rowView.q = ''; rowView.lupe = null; render(); }));
 }
 /* Kleine Zeile „angelegt …“ unter einer Spaltenüberschrift (nur wenn Zeitstempel angezeigt werden). */
 const createdNote = col => col.created && S.settings.showTs ? h('small', { class: 'cts' }, 'angelegt ' + fmtTs(col.created)) : null;
@@ -1298,6 +1630,7 @@ function soloBanner(cls) {
     h('button', { class: 'small', onclick: () => { rowView.solo = null; render(); } }, 'Alle anzeigen'));
 }
 
+let auftritt = false;   // nur beim Wechsel von Klasse, Reiter oder Halbjahr: Zeilen erscheinen nacheinander. Nie beim Start oder nach dem Abgleich.
 function render() {
   applyEdel();
   if (!curClass()) S.ui.classId = S.classes[0] ? S.classes[0].id : null;
@@ -1312,7 +1645,7 @@ function render() {
   ct.className = 'tabs' + (sortC ? ' reorder' : '');
   ct.replaceChildren(
     ...S.classes.map(c => pill(c, c.id === S.ui.classId, sortC,
-      () => { S.ui.classId = c.id; S.ui.tabId = 'students'; rowView.hl = rowView.solo = null; save(); render(); }, () => renameClass(c))),
+      () => { S.ui.classId = c.id; S.ui.tabId = 'students'; rowView.hl = rowView.solo = null; auftritt = true; save(); render(); }, () => renameClass(c))),
     sortC ? doneBtn() : !S.classes.length ? '' : longPress(h('button', { class: 'add', title: 'Lange drücken: Reihenfolge der Klassen ändern' }, '+ Klasse'), addClass, () => startReorder('classes')));
   if (sortC) makeSortable(ct, ids => {
     S.classes = ids.map(id => S.classes.find(c => c.id === id)).filter(Boolean);
@@ -1327,7 +1660,7 @@ function render() {
     return;
   }
   if (S.ui.tabId !== 'students' && !cls.tabs.find(t => t.id === S.ui.tabId)) S.ui.tabId = 'students';
-  const go = id => { S.ui.tabId = id; save(); render(); };
+  const go = id => { auftritt = S.ui.tabId !== id; S.ui.tabId = id; save(); render(); };
   const sub = h('nav', { class: 'tabs sub' + (sortT ? ' reorder' : '') },
     h('button', { class: S.ui.tabId === 'students' ? 'active' : '', onclick: () => go('students') }, 'Schüler (' + cls.students.length + ')'),
     cls.tabs.map(t => pill(t, t.id === S.ui.tabId, sortT, () => go(t.id), () => renameTab(t))),
@@ -1351,6 +1684,8 @@ function render() {
     bar.insertBefore(corner, bar.querySelector(':scope > .iconbtn'));
   }
   main.replaceChildren(sub, panel);
+  if (auftritt) Uebergang.nacheinander(panel.querySelectorAll('.scroll tbody > tr, ul.students > li'), 28);
+  auftritt = false;
 }
 
 /* ---------- Beispieldaten ---------- */
@@ -1640,7 +1975,9 @@ function toggleDrawer(open) {
   const tabBtn = document.getElementById('drawerTab');
   if (drawerOpen) renderDrawer(); else inlineCancels.forEach(c => c());
   document.body.classList.toggle('drawer-open', drawerOpen);
-  tabBtn.innerHTML = svgIcon(ICONS[drawerOpen ? 'right' : 'left'], 22);
+  if (tabBtn.dataset.open !== String(drawerOpen)) Uebergang.symbol(tabBtn, sySvg(svgIcon(ICONS[drawerOpen ? 'right' : 'left'], 22)));
+  if (drawerOpen && tabBtn.dataset.open === 'false') Uebergang.nacheinander(document.getElementById('drawer').children, 22);
+  tabBtn.dataset.open = String(drawerOpen);
   tabBtn.setAttribute('aria-expanded', String(drawerOpen));
   tabBtn.setAttribute('aria-label', drawerOpen ? 'Einstellungen schließen' : 'Einstellungen öffnen');
   tabBtn.title = tabBtn.getAttribute('aria-label');
@@ -1888,7 +2225,7 @@ function nameBtn(st) {
 function micBtn(onclick) {
   const b = iconBtn('voice', 'Diktieren', onclick);
   b.classList.add('mic');
-  b.setRec = on => { b.classList.toggle('rec', on); b.innerHTML = svgIcon(ICONS[on ? 'stop' : 'voice'], 20); b.title = on ? 'Aufnahme anhalten' : 'Diktieren'; b.setAttribute('aria-label', b.title); };
+  b.setRec = on => { b.classList.toggle('rec', on); const i = svgIcon(ICONS[on ? 'stop' : 'voice'], 20); if (b.isConnected) Uebergang.symbol(b, sySvg(i)); else b.innerHTML = i; b.title = on ? 'Aufnahme anhalten' : 'Diktieren'; b.setAttribute('aria-label', b.title); };
   return b;
 }
 async function studentNotes(st) {
@@ -2827,7 +3164,11 @@ function querFit(el, room) {
   el.replaceChildren(line('b', last, true), ...(first ? [line('i', first, false)] : []));
 }
 /* Text einer Fußzelle setzen; der kleine Zeilenname (.cn) darin bleibt erhalten */
-function footText(td, s) { const cn = td.querySelector(':scope > .cn'); td.replaceChildren(...(cn ? [cn] : []), s); }
+function footText(td, s) {
+  let z = td.querySelector(':scope > .fz');
+  if (!z) { z = h('span', { class: 'fz' }); td.append(z); }
+  Uebergang.zaehle(z, s);
+}
 function tableNav(sc, key) {
   const t = sc.firstElementChild;
   sc.classList.add('nav'); sc.classList.toggle('quer', NAMES_QUER);
@@ -2965,7 +3306,7 @@ function tableNav(sc, key) {
 /* ---------- Notentabelle ---------- */
 function renderGrades(panel, cls, tab) {
   const view = S.ui.view === 2 || S.ui.view === 'J' ? S.ui.view : 1;
-  const setView = v => { S.ui.view = v; saveLocal(); render(); };
+  const setView = v => { auftritt = view !== v; S.ui.view = v; saveLocal(); render(); };
   const catName = id => (tab.categories.find(c => c.id === id) || {}).name || '?';
   const cols = view === 'J' ? [] : tab.columns.filter(c => colHalf(c) === view);
   const defs = calcColumns(tab, view);
@@ -2990,7 +3331,7 @@ function renderGrades(panel, cls, tab) {
   const refreshFoot = () => {
     for (const col of cols) footText(footCells[col.id], fmtOpt(colAvg(tab, col, cls.students)) +
       (col.sign ? ' · ✓ ' + cls.students.filter(s => getCell(tab, s.id, col.id + ':s')).length + '/' + cls.students.length : ''));
-    defs.forEach((d, i) => { defFoot[i].textContent = fmtOpt(meanOf(cls.students.map(s => d.get(s.id)))); });
+    defs.forEach((d, i) => { footText(defFoot[i], fmtOpt(meanOf(cls.students.map(s => d.get(s.id))))); });
   };
   const thead = h('thead', {}, h('tr', {},
     nameHead(),
@@ -3001,7 +3342,7 @@ function renderGrades(panel, cls, tab) {
   const shown = shownStudents(cls);
   const tbody = h('tbody', {}, shown.map(st => {
     const defTds = defs.map(d => h('td', { class: d.final ? 'avg note' : 'avg calc' }));
-    const refresh = () => defs.forEach((d, i) => { defTds[i].textContent = fmtOpt(d.get(st.id)); });
+    const refresh = () => defs.forEach((d, i) => { footText(defTds[i], fmtOpt(d.get(st.id))); });
     refresh();
     return h('tr', {}, h('td', { class: 'name' }, nameBtn(st)),
       cols.map(col => {
@@ -3045,7 +3386,7 @@ function renderGrades(panel, cls, tab) {
             sig.title = s ? 'Unterschrift liegt vor' + (S.settings.showTs ? ' (' + fmtTs(s.m) + ')' : '') : 'Unterschrift fehlt noch';
             sigTs.textContent = s ? '✓ ' + fmtTs(s.m) : '';
           };
-          sig.addEventListener('click', () => { setCell(tab, st.id, key, getCell(tab, st.id, key) ? null : true); paint(); save(); refreshFoot(); });
+          sig.addEventListener('click', () => { const on = setCell(tab, st.id, key, getCell(tab, st.id, key) ? null : true); paint(); save(); if (on && sig.classList.contains('on')) checkFly(sig, footCells[col.id], refreshFoot); else refreshFoot(); });
           paint();
         }
         // Scans der Arbeit je Schüler (nur wenn für diese Leistung eingeschaltet).
@@ -3257,7 +3598,7 @@ function renderList(panel, cls, tab) {
           const n = setCell(tab, st.id, col.id, getCell(tab, st.id, col.id) ? null : true);
           ctl.classList.toggle('on', !!n); ctl.textContent = n ? '✓' : ''; ctl.setAttribute('aria-pressed', n ? 'true' : 'false');
           ctl.title = tsTitle(n); ts.textContent = tsText(n);
-          save(); refreshFoot();
+          save(); if (n && ctl.classList.contains('on')) checkFly(ctl, foot[col.id], refreshFoot); else refreshFoot();
         });
       } else {
         // Mehrzeiliges Feld, das mit dem Text mitwächst – so ist die ganze Notiz lesbar.
@@ -3422,9 +3763,15 @@ function setSync(state, msg) {
   document.getElementById('drawerTab').dataset.sync = state;
   const b = document.getElementById('syncRow');
   if (!b) return;
-  b.querySelector('.st').innerHTML = svgIcon(ICONS.sync + (state === 'ok' ? SYNC_MARK.ok : ['error', 'login', 'pw', 'offline'].includes(state) ? SYNC_MARK.bad : ''), 22);
+  const st = b.querySelector('.st'), vor = b.dataset.state, bild = () => svgIcon(ICONS.sync + (state === 'ok' ? SYNC_MARK.ok : ['error', 'login', 'pw', 'offline'].includes(state) ? SYNC_MARK.bad : ''), 22);
+  // Ring dreht beim Abgleich, schließt sich zum Haken und wird dann wieder das gewohnte Zeichen
+  if (state === 'busy') { if (vor !== 'busy') st.innerHTML = Uebergang.ringHtml('laeuft'); }
+  else if (state === 'ok' && vor === 'busy') {
+    st.innerHTML = Uebergang.ringHtml('fertig');
+    setTimeout(() => { if (st.isConnected && b.dataset.state === 'ok' && st.querySelector('.u-ring')) Uebergang.symbol(st, sySvg(bild())); }, 1400);
+  } else if (!(state === 'ok' && vor === 'ok' && st.querySelector('.u-ring'))) st.innerHTML = bild();
   b.dataset.state = state;
-  b.querySelector('small').textContent = labels[state];
+  Uebergang.wort(b.querySelector('small'), labels[state]);
   b.title = labels[state] + (msg ? ': ' + msg : '');
 }
 function b64url(bytes) { return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
@@ -7093,7 +7440,7 @@ function examDialog(cls, tab, st, col) {
   // Geöffnet = angesehen: die gelbe Markierung „bitte prüfen“ in der Tabelle verschwindet.
   if (k && Object.values(k.u || {}).some(Boolean) && !d.seen) { d.seen = true; store(); }
   last = examCopy(d); hist = [];
-  const head = h('div', { class: 'exsum' }), kiMsg = h('span', { class: 'hint' }), placeHint = h('p', { class: 'hint explace' });
+  const head = h('div', { class: 'exsum' }), sumB = h('b', {}), kiMsg = h('span', { class: 'hint' }), placeHint = h('p', { class: 'hint explace' });
   const gradeIn = h('input', { type: 'text', class: 'grade', maxlength: 2, autocomplete: 'off', 'aria-label': 'Note' });
   const gradeBtn = h('button', { type: 'button', class: 'primary' });
   const fb = h('textarea', { rows: 3, value: d.g || '', placeholder: 'Rückmeldung an den Schüler (erscheint nicht auf dem Scan)',
@@ -7112,7 +7459,8 @@ function examDialog(cls, tab, st, col) {
   };
   const paintHead = () => {
     const sum = examSum(ex, d), max = examMax(ex), g = grade(), cell = getCell(tab, st.id, col.id);
-    head.replaceChildren(...[h('b', {}, sum == null ? 'Noch keine Punkte' : fmtP(sum) + ' / ' + fmtP(max) + ' Punkte'),
+    Uebergang.zaehle(sumB, sum == null ? 'Noch keine Punkte' : fmtP(sum) + ' / ' + fmtP(max) + ' Punkte');
+    head.replaceChildren(...[sumB,
       sum != null && max ? h('span', {}, ' · ' + Math.round(sum / max * 100) + ' % · Vorschlag Note ' + g) : null,
       h('span', { class: 'hint' }, cell ? ' · eingetragen: ' + cell.v : ' · noch keine Note eingetragen'),
       nextHint(sum, max)].filter(Boolean));
@@ -9281,6 +9629,7 @@ async function orderCorrection(cls, tab, col, progress) {
 const KIRUN_KEY = 'notenbuch.kirun' + ENV;
 let kiVia = null, kiCmp = false;   // Vergleichslauf der Testseite: Weg der Anfrage (direct/proxy)
 let kiJob = IS_KOLLEGEN ? readJson(KIRUN_KEY) : null, kiOn = false, kiStop = false, kiLock = null, kiTimes = [];
+let kiOkVor = null, kiArt = '';   // letzter gezeigter Stand der Leiste, für Zählwerk und Ring
 const kiKeep = () => { try { if (kiJob) localStorage.setItem(KIRUN_KEY, JSON.stringify(kiJob)); else localStorage.removeItem(KIRUN_KEY); } catch (e) {} };
 const kiSig = (tab, sid, colId) => scanPages(tab, sid, colId).map(p => p.name + ':' + pageDeg(tab, sid, p)).join(',');
 function kiFind() {
@@ -9352,7 +9701,8 @@ function kiDraw() {
   const make = () => {
     const n = f.list.length, ok = n - f.open.length, done = !f.open.length, bad = Object.values(kiJob.bad || {});
     const avg = kiTimes.length ? kiTimes.reduce((a, b) => a + b, 0) / kiTimes.length : 60000, min = Math.max(1, Math.round(f.open.length * avg / 60000));
-    const title = done ? (n === 1 ? 'Die Arbeit ist geprüft' : 'Alle ' + n + ' Arbeiten geprüft') : (kiOn ? 'Korrifix prüft ' + f.col.name : 'Unterbrochen') + ' · ' + ok + ' von ' + n + ' fertig';
+    const title = done ? [Uebergang.ring(kiArt === 'laeuft' ? 'fertig' : 'still'), n === 1 ? 'Die Arbeit ist geprüft' : 'Alle ' + n + ' Arbeiten geprüft'] :
+      [kiOn ? Uebergang.ring('laeuft') : null, (kiOn ? 'Korrifix prüft ' + f.col.name : 'Unterbrochen') + ' · ', h('span', { class: 'kiok' }, String(ok)), ' von ' + n + ' fertig'];
     const sub = done ? (kiJob.abgl ? kiJob.abgl + '. ' : '') + 'Vorschläge bitte noch ansehen' : kiOn ? (kiStop ? 'Wird nach dieser Arbeit angehalten …' : 'noch etwa ' + min + (min === 1 ? ' Minute' : ' Minuten')) :
       kiJob.msg || (bad.length ? 'Nicht geklappt – ' + bad.join(' · ') : 'Die fertigen Ergebnisse sind gespeichert');
     const btn = done ? h('button', { type: 'button', class: 'primary', onclick: () => {
@@ -9373,6 +9723,9 @@ function kiDraw() {
   }
   document.body.classList.toggle('haskibar', !!f);
   document.querySelectorAll('.kislot').forEach(s => { s.hidden = !f; s.replaceChildren(...(f ? make() : [])); });
+  const okNow = f ? f.list.length - f.open.length : null;
+  if (okNow != null && kiOkVor != null && okNow !== kiOkVor) document.querySelectorAll('.kiok').forEach(e => Uebergang.zaehle(e, okNow, kiOkVor));
+  kiOkVor = okNow; kiArt = f && kiOn && f.open.length ? 'laeuft' : '';
   document.dispatchEvent(new Event('kirun'));
 }
 if (kiJob) setTimeout(kiDraw, 1200);
@@ -9872,6 +10225,7 @@ async function sync(force) {
   if (!auth || syncing) return;
   if (!navigator.onLine) { setSync('offline', 'Keine Verbindung – der Abgleich folgt automatisch.'); return; }
   syncing = true; setSync('busy');
+  if (force) Uebergang.rand(true, [...document.querySelectorAll('dialog[open]')].pop());   // nur wenn von Hand angestoßen
   let step = 'Anmeldung prüfen';
   try {
     const token = await getToken();
@@ -9941,7 +10295,7 @@ async function sync(force) {
     console.error(e);
     if (!navigator.onLine) setSync('offline', 'Keine Verbindung – der Abgleich folgt automatisch.');
     else setSync('error', 'Schritt „' + step + '“: ' + e.message);
-  } finally { syncing = false; }
+  } finally { syncing = false; if (force) Uebergang.rand(false); }
 }
 let pendingRender = false, pushedGen = -1, pushedTag = null;
 /* Vor dem Öffnen einer Korrektur den neuesten Stand aus der OneDrive holen (Wunsch der Lehrkraft, 08.12.2026):
